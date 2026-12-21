@@ -1,0 +1,254 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCompany } from "@/components/AppShell";
+import { loadPlanning, type Planning } from "@/lib/data";
+import { todayJst, yen } from "@/lib/format";
+import { supabase } from "@/lib/supabase";
+
+type Filter = "all" | "suggested" | "near";
+
+export default function PlanningPage() {
+  const { company } = useCompany();
+  const [data, setData] = useState<Planning | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, number>>({});
+  const [filter, setFilter] = useState<Filter>("suggested");
+  const [saving, setSaving] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const reload = useCallback(() => {
+    setError(null);
+    loadPlanning(company.id, todayJst())
+      .then((d) => {
+        setData(d);
+        setEdits({});
+      })
+      .catch((e: Error) => setError(e.message));
+  }, [company.id]);
+
+  // 会社が変わったら読み直す（定期的な再取得はしない）
+  useEffect(() => {
+    void Promise.resolve().then(reload);
+  }, [reload]);
+
+  const qtyOf = useCallback(
+    (id: string, suggested: number) => (edits[id] !== undefined ? edits[id] : suggested),
+    [edits],
+  );
+
+  const total = useMemo(() => {
+    if (!data) return 0;
+    return data.rows.reduce((s, r) => s + qtyOf(r.product.id, r.plan.suggested) * r.product.unit_cost, 0);
+  }, [data, qtyOf]);
+
+  if (error) return <p className="text-sm text-red-600">読み込みに失敗しました：{error}</p>;
+  if (!data) return <p className="text-sm text-slate-500">読み込み中…</p>;
+
+  const near = data.rows.filter((r) => r.plan.nearStockout);
+  const overBudget = data.spentThisWeek + total > data.cap;
+  const notOrdered = data.ordersThisWeek === 0; // 週は月曜始まりなので、月曜以降ずっと対象
+  const visible = data.rows.filter((r) =>
+    filter === "all" ? true : filter === "near" ? r.plan.nearStockout : qtyOf(r.product.id, r.plan.suggested) > 0 || r.plan.nearStockout,
+  );
+
+  // 仕入れ先ごとにまとめて確定
+  const bySupplier = new Map<string, { name: string; items: { productId: string; qty: number; unitCost: number }[] }>();
+  for (const r of data.rows) {
+    const qty = qtyOf(r.product.id, r.plan.suggested);
+    if (qty <= 0) continue;
+    const key = r.product.supplier_id ?? "none";
+    const g = bySupplier.get(key) ?? { name: r.supplier?.name ?? "仕入れ先未設定", items: [] };
+    g.items.push({ productId: r.product.id, qty, unitCost: r.product.unit_cost });
+    bySupplier.set(key, g);
+  }
+
+  async function confirm(supplierKey: string) {
+    const g = bySupplier.get(supplierKey);
+    if (!g || !data) return;
+    setSaving(supplierKey);
+    setMessage(null);
+    const sb = supabase();
+    const { data: po, error } = await sb
+      .from("purchase_orders")
+      .insert({
+        company_id: company.id,
+        supplier_id: supplierKey === "none" ? null : supplierKey,
+        week_start: data.weekStart,
+        status: "confirmed",
+        confirmed_at: new Date().toISOString(),
+      })
+      .select("id")
+      .single();
+    if (error || !po) {
+      setSaving(null);
+      setMessage(`確定に失敗しました：${error?.message}`);
+      return;
+    }
+    const { error: e2 } = await sb.from("purchase_order_items").insert(
+      g.items.map((i) => ({ po_id: po.id, company_id: company.id, product_id: i.productId, qty: i.qty, unit_cost: i.unitCost })),
+    );
+    if (e2) {
+      // 明細が入らなかった発注は残さない
+      await sb.from("purchase_orders").delete().eq("id", po.id);
+      setSaving(null);
+      setMessage(`確定に失敗しました：${e2.message}`);
+      return;
+    }
+    setSaving(null);
+    setMessage(`${g.name} の発注を確定しました（${g.items.length}商品）`);
+    reload();
+  }
+
+  return (
+    <div className="space-y-6">
+      <h1 className="text-xl font-bold">発注提案</h1>
+
+      {/* 予算カード */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+        <Kpi label={`今週の上限${data.weekIndex ? `（${data.weekIndex}週目）` : ""}`} value={data.budget ? yen(data.cap) : "未設定"} tone="indigo" />
+        <Kpi label="今週の確定済み" value={yen(data.spentThisWeek)} tone="slate" />
+        <Kpi label="今週の残り" value={yen(data.remaining)} tone="emerald" />
+        <Kpi label="この画面の発注合計" value={yen(total)} tone={overBudget ? "red" : "sky"} sub={overBudget ? `上限を ${yen(data.spentThisWeek + total - data.cap)} 超えています` : `残り ${yen(Math.max(0, data.remaining - total))}`} />
+      </div>
+
+      {/* アラート */}
+      <div className="card">
+        <h2 className="mb-3 text-sm font-medium text-slate-500">アラート</h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {!data.budget && <Alert tone="amber" title="今月の予算が未設定です" body={<Link className="underline" href="/budget">予算を設定する</Link>} />}
+          {near.length > 0 && <Alert tone="red" title={`欠品が近い商品が ${near.length} 件あります`} body="在庫日数がリードタイム＋3日を下回っています" onClick={() => setFilter("near")} />}
+          {notOrdered && <Alert tone="amber" title="今週はまだ発注していません" body={`週の始まり（${data.weekStart}）から発注確定が0件です`} />}
+          {overBudget && <Alert tone="red" title="予算超過" body="今週の上限を超えています。数量を見直してください（確定はできます）" />}
+          {data.missingImports.length > 0 && <Alert tone="sky" title="取り込まれていないCSVがあります" body={<Link className="underline" href="/import">{data.missingImports.join("、")}</Link>} />}
+          {near.length === 0 && !notOrdered && !overBudget && data.budget && data.missingImports.length === 0 && <p className="text-sm text-slate-500">いまのところ問題はありません。</p>}
+        </div>
+        {message && <p className="mt-3 text-sm text-indigo-700">{message}</p>}
+      </div>
+
+      {/* 推奨数の表 */}
+      <div className="card">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h2 className="mr-auto text-sm font-medium text-slate-500">推奨発注数</h2>
+          {(["suggested", "near", "all"] as Filter[]).map((f) => (
+            <button key={f} className={`btn-ghost ${filter === f ? "bg-indigo-50 text-indigo-700" : ""}`} onClick={() => setFilter(f)}>
+              {f === "suggested" ? "発注あり" : f === "near" ? "欠品が近い" : "すべて"}
+            </button>
+          ))}
+          <button className="btn-ghost" onClick={() => setEdits({})}>
+            推奨数に戻す
+          </button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full">
+            <thead className="border-b border-slate-100">
+              <tr>
+                <th className="th">商品</th>
+                <th className="th">セラー</th>
+                <th className="th">仕入れ先</th>
+                <th className="th text-right">日販</th>
+                <th className="th text-right">在庫</th>
+                <th className="th text-right">在庫日数</th>
+                <th className="th text-right">必要数</th>
+                <th className="th text-right">発注数</th>
+                <th className="th text-right">原価</th>
+                <th className="th text-right">金額</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((r) => {
+                const qty = qtyOf(r.product.id, r.plan.suggested);
+                return (
+                  <tr key={r.product.id} className={`border-b border-slate-50 ${r.plan.nearStockout ? "bg-red-50/50" : ""}`}>
+                    <td className="td">
+                      <div className="font-medium">{r.product.name || r.product.sku}</div>
+                      <div className="text-xs text-slate-400">{r.product.sku}</div>
+                    </td>
+                    <td className="td">{r.seller?.name}</td>
+                    <td className="td">{r.supplier?.name ?? <span className="text-amber-600">未設定</span>}</td>
+                    <td className="td text-right">{r.plan.notSelling ? <span className="text-slate-400">売れていない</span> : r.plan.dailyRate.toFixed(1)}</td>
+                    <td className="td text-right">{r.input.stock}</td>
+                    <td className={`td text-right ${r.plan.nearStockout ? "font-medium text-red-600" : ""}`}>{r.plan.daysOfCover === null ? "-" : `${Math.floor(r.plan.daysOfCover)}日`}</td>
+                    <td className="td text-right text-slate-500">{r.plan.need}</td>
+                    <td className="td text-right">
+                      <input
+                        type="number"
+                        min={0}
+                        step={r.product.case_qty}
+                        className={`input w-24 text-right ${edits[r.product.id] !== undefined ? "border-indigo-400" : ""}`}
+                        value={qty}
+                        onChange={(e) => setEdits({ ...edits, [r.product.id]: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                      />
+                    </td>
+                    <td className="td text-right">{yen(r.product.unit_cost)}</td>
+                    <td className="td text-right">{yen(qty * r.product.unit_cost)}</td>
+                  </tr>
+                );
+              })}
+              {visible.length === 0 && (
+                <tr>
+                  <td className="td text-slate-400" colSpan={10}>
+                    表示する商品がありません
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 仕入れ先ごとの確定 */}
+      <div className="card">
+        <h2 className="mb-3 text-sm font-medium text-slate-500">仕入れ先ごとに確定</h2>
+        {bySupplier.size === 0 && <p className="text-sm text-slate-400">発注する商品がありません</p>}
+        <div className="space-y-2">
+          {[...bySupplier.entries()].map(([key, g]) => {
+            const amt = g.items.reduce((s, i) => s + i.qty * i.unitCost, 0);
+            return (
+              <div key={key} className="flex items-center gap-4 rounded-xl bg-slate-50 px-4 py-3">
+                <div className="mr-auto">
+                  <div className="font-medium">{g.name}</div>
+                  <div className="text-xs text-slate-500">
+                    {g.items.length}商品・{yen(amt)}
+                  </div>
+                </div>
+                <button className="btn" disabled={saving !== null} onClick={() => confirm(key)}>
+                  {saving === key ? "確定中…" : "発注を確定"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const TONES = {
+  indigo: "bg-indigo-50 text-indigo-700",
+  slate: "bg-slate-50 text-slate-700",
+  emerald: "bg-emerald-50 text-emerald-700",
+  sky: "bg-sky-50 text-sky-700",
+  red: "bg-red-50 text-red-700",
+  amber: "bg-amber-50 text-amber-800",
+};
+
+function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone: keyof typeof TONES }) {
+  return (
+    <div className="card">
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className={`mt-2 inline-block rounded-lg px-2 py-1 text-xl font-bold ${TONES[tone]}`}>{value}</div>
+      {sub && <div className="mt-2 text-xs text-slate-500">{sub}</div>}
+    </div>
+  );
+}
+
+function Alert({ tone, title, body, onClick }: { tone: "red" | "amber" | "sky"; title: string; body: React.ReactNode; onClick?: () => void }) {
+  return (
+    <div className={`rounded-xl px-4 py-3 ${TONES[tone]} ${onClick ? "cursor-pointer" : ""}`} onClick={onClick}>
+      <div className="text-sm font-medium">{title}</div>
+      <div className="mt-1 text-xs opacity-80">{body}</div>
+    </div>
+  );
+}

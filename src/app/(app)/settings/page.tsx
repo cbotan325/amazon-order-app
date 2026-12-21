@@ -1,0 +1,128 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useCompany } from "@/components/AppShell";
+import { supabase } from "@/lib/supabase";
+import type { Seller, Supplier } from "@/lib/types";
+
+export default function SettingsPage() {
+  const { company } = useCompany();
+  const [sellers, setSellers] = useState<Seller[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [sellerName, setSellerName] = useState("");
+  const [supplier, setSupplier] = useState({ name: "", lead: 4, fba: 5 });
+  const [error, setError] = useState<string | null>(null);
+
+  async function load() {
+    const sb = supabase();
+    const [s, sup] = await Promise.all([
+      sb.from("sellers").select("*").eq("company_id", company.id).order("name"),
+      sb.from("suppliers").select("*").eq("company_id", company.id).order("name"),
+    ]);
+    setSellers(s.data ?? []);
+    setSuppliers(sup.data ?? []);
+  }
+
+  // 会社が変わったら読み直す（取得はDBからの非同期読み込みのみ。定期的な再取得はしない）
+  useEffect(() => {
+    void Promise.resolve().then(load);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [company.id]);
+
+  async function run(p: PromiseLike<{ error: { message: string } | null }>) {
+    setError(null);
+    const { error } = await p;
+    if (error) setError(error.message);
+    load();
+  }
+
+  return (
+    <div className="space-y-6">
+      <h1 className="text-xl font-bold">仕入れ先・セラー</h1>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+
+      <div className="card space-y-4">
+        <h2 className="text-sm font-medium text-slate-500">仕入れ先とリードタイム</h2>
+        <p className="text-xs text-slate-500">補充にかかる日数 L ＝ リードタイム ＋ FBA受領日数。読めない仕入れ先は最悪の日数を入れてください（例：ペットワゴン 10日）。</p>
+        <table className="min-w-full">
+          <thead>
+            <tr>
+              <th className="th">仕入れ先</th>
+              <th className="th text-right">リードタイム（日）</th>
+              <th className="th text-right">FBA受領（日）</th>
+            </tr>
+          </thead>
+          <tbody>
+            {suppliers.map((s) => (
+              <tr key={s.id} className="border-t border-slate-50">
+                <td className="td">{s.name}</td>
+                <td className="td text-right">
+                  <DayInput value={s.lead_time_days} max={120} onSave={(v) => run(supabase().from("suppliers").update({ lead_time_days: v }).eq("id", s.id))} />
+                </td>
+                <td className="td text-right">
+                  <DayInput value={s.fba_receive_days} max={60} onSave={(v) => run(supabase().from("suppliers").update({ fba_receive_days: v }).eq("id", s.id))} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!supplier.name.trim()) return;
+            run(supabase().from("suppliers").insert({ company_id: company.id, name: supplier.name.trim(), lead_time_days: supplier.lead, fba_receive_days: supplier.fba }));
+            setSupplier({ name: "", lead: 4, fba: 5 });
+          }}
+        >
+          <input className="input" placeholder="仕入れ先名" value={supplier.name} onChange={(e) => setSupplier({ ...supplier, name: e.target.value })} />
+          <input className="input w-24" type="number" min={0} max={120} value={supplier.lead} onChange={(e) => setSupplier({ ...supplier, lead: Number(e.target.value) })} />
+          <span className="text-xs text-slate-500">日＋FBA受領</span>
+          <input className="input w-20" type="number" min={0} max={60} value={supplier.fba} onChange={(e) => setSupplier({ ...supplier, fba: Number(e.target.value) })} />
+          <span className="text-xs text-slate-500">日</span>
+          <button className="btn">追加</button>
+        </form>
+      </div>
+
+      <div className="card space-y-4">
+        <h2 className="text-sm font-medium text-slate-500">セラーアカウント</h2>
+        <ul className="space-y-1 text-sm">
+          {sellers.map((s) => (
+            <li key={s.id}>{s.name}</li>
+          ))}
+        </ul>
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!sellerName.trim()) return;
+            run(supabase().from("sellers").insert({ company_id: company.id, name: sellerName.trim() }));
+            setSellerName("");
+          }}
+        >
+          <input className="input" placeholder="セラー名" value={sellerName} onChange={(e) => setSellerName(e.target.value)} />
+          <button className="btn">追加</button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function DayInput({ value, max, onSave }: { value: number; max: number; onSave: (v: number) => void }) {
+  const [v, setV] = useState(String(value));
+  return (
+    <input
+      className="input w-20 text-right"
+      type="number"
+      min={0}
+      max={max}
+      value={v}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => {
+        const n = Math.floor(Number(v));
+        if (Number.isFinite(n) && n >= 0 && n <= max && n !== value) onSave(n);
+        else setV(String(value));
+      }}
+    />
+  );
+}

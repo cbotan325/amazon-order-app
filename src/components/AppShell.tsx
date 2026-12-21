@@ -1,0 +1,119 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { createContext, use, useEffect, useState, type ReactNode } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { supabase } from "@/lib/supabase";
+import type { Company } from "@/lib/types";
+
+type Ctx = { company: Company; companies: Company[]; userId: string };
+const CompanyContext = createContext<Ctx | null>(null);
+
+export function useCompany(): Ctx {
+  const c = use(CompanyContext);
+  if (!c) throw new Error("useCompany は AppShell の中で使う");
+  return c;
+}
+
+const NAV = [
+  { href: "/", label: "発注提案" },
+  { href: "/orders", label: "発注・入荷" },
+  { href: "/import", label: "CSV取込" },
+  { href: "/products", label: "商品" },
+  { href: "/settings", label: "仕入れ先・セラー" },
+  { href: "/budget", label: "予算" },
+];
+
+const STORAGE_KEY = "currentCompanyId";
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [companies, setCompanies] = useState<Company[] | null>(null);
+  const [companyId, setCompanyId] = useState<string | null>(null);
+
+  // ログイン状態（未ログインならデータを一切取りに行かずログイン画面へ）
+  useEffect(() => {
+    const sb = supabase();
+    sb.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (session === null) router.replace("/login");
+  }, [session, router]);
+
+  // 所属会社（RLSで自分の所属しか返らない）
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (!userId) return;
+    supabase()
+      .from("companies")
+      .select("id, name")
+      .order("name")
+      .then(({ data }) => {
+        const list = data ?? [];
+        setCompanies(list);
+        const saved = localStorage.getItem(STORAGE_KEY);
+        setCompanyId(list.find((c) => c.id === saved)?.id ?? list[0]?.id ?? null);
+      });
+  }, [userId]);
+
+  if (!session || companies === null) {
+    return <div className="p-10 text-sm text-slate-500">読み込み中…</div>;
+  }
+  if (companies.length === 0) {
+    return (
+      <div className="p-10 text-sm text-slate-600">
+        所属している会社がありません。管理者に会社への登録を依頼してください。
+      </div>
+    );
+  }
+  const company = companies.find((c) => c.id === companyId) ?? companies[0];
+
+  return (
+    <CompanyContext value={{ company, companies, userId: session.user.id }}>
+      <div className="flex min-h-screen">
+        <aside className="w-52 shrink-0 border-r border-slate-100 bg-white px-4 py-6">
+          <div className="mb-6 px-2 text-lg font-bold text-indigo-700">発注アシスト</div>
+          <select
+            className="input mb-6 w-full"
+            value={company.id}
+            onChange={(e) => {
+              localStorage.setItem(STORAGE_KEY, e.target.value);
+              setCompanyId(e.target.value);
+            }}
+          >
+            {companies.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <nav className="space-y-1">
+            {NAV.map((n) => (
+              <Link
+                key={n.href}
+                href={n.href}
+                className={`block rounded-lg px-3 py-2 text-sm ${
+                  pathname === n.href ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {n.label}
+              </Link>
+            ))}
+          </nav>
+          <button className="mt-8 px-3 text-xs text-slate-400 hover:text-slate-600" onClick={() => supabase().auth.signOut()}>
+            ログアウト
+          </button>
+        </aside>
+        <main key={company.id} className="min-w-0 flex-1 p-8">
+          {children}
+        </main>
+      </div>
+    </CompanyContext>
+  );
+}
