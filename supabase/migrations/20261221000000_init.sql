@@ -206,6 +206,8 @@ begin
   end loop;
 end $$;
 
+-- 「新しい表を自動で公開」をオフにしたプロジェクトでも動くよう、必要な権限はここで明示する
+grant usage on schema public to authenticated;
 grant select on public.companies, public.company_members to authenticated;
 grant select, insert, update, delete on
   public.sellers, public.suppliers, public.products, public.import_batches,
