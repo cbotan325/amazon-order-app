@@ -1,0 +1,32 @@
+# 週1回のDBバックアップ（Supabase 無料プランには自動バックアップが無いため）。
+# Secrets の SUPABASE_DB_URL に「Session pooler」の接続文字列を入れておく
+# （GitHub の実行環境は IPv6 の直接接続に届かないため）。
+# 保存先は Actions の Artifact（90日で自動削除）。
+name: weekly-db-backup
+
+on:
+  schedule:
+    - cron: "0 18 * * 0" # 毎週月曜 3:00（日本時間）。週1回だけ。
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: postgres:17
+    steps:
+      - name: Dump
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          test -n "$SUPABASE_DB_URL" || { echo "SUPABASE_DB_URL が未設定"; exit 1; }
+          pg_dump "$SUPABASE_DB_URL" --schema=public --no-owner --no-privileges -Fc -f backup.dump
+          ls -l backup.dump
+      - uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: backup.dump
+          retention-days: 90

@@ -1,0 +1,157 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useCompany } from "@/components/AppShell";
+import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSales } from "@/lib/csv";
+import { supabase } from "@/lib/supabase";
+import type { Seller } from "@/lib/types";
+
+type Kind = "sales_30d" | "sales_7d" | "inventory";
+const KINDS: { kind: Kind; label: string; hint: string }[] = [
+  { kind: "sales_30d", label: "販売数（直近30日）", hint: "ビジネスレポート（子ASIN別）を直近30日で出力" },
+  { kind: "sales_7d", label: "販売数（直近7日）", hint: "同じレポートを直近7日で出力" },
+  { kind: "inventory", label: "FBA在庫", hint: "FBA在庫レポート（販売可能数・納品中を含むもの）" },
+];
+
+type BatchRow = { id: string; seller_id: string; kind: string; file_name: string; row_count: number; imported_at: string };
+
+export default function ImportPage() {
+  const { company } = useCompany();
+  const [sellers, setSellers] = useState<Seller[]>([]);
+  const [sellerId, setSellerId] = useState("");
+  const [history, setHistory] = useState<BatchRow[]>([]);
+  const [busy, setBusy] = useState<Kind | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function load() {
+    const sb = supabase();
+    const [s, b] = await Promise.all([
+      sb.from("sellers").select("*").eq("company_id", company.id).order("name"),
+      sb.from("import_batches").select("id, seller_id, kind, file_name, row_count, imported_at").eq("company_id", company.id).order("imported_at", { ascending: false }).limit(20),
+    ]);
+    setSellers(s.data ?? []);
+    setSellerId((cur) => cur || s.data?.[0]?.id || "");
+    setHistory(b.data ?? []);
+  }
+
+  // 会社が変わったら読み直す（取得はDBからの非同期読み込みのみ。定期的な再取得はしない）
+  useEffect(() => {
+    void Promise.resolve().then(load);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [company.id]);
+
+  async function onFile(kind: Kind, file: File | undefined) {
+    if (!file || !sellerId) return;
+    setMessage(null);
+    if (file.size > MAX_CSV_BYTES) {
+      setMessage({ ok: false, text: "ファイルが大きすぎます（5MBまで）" });
+      return;
+    }
+    setBusy(kind);
+    try {
+      const text = decodeCsv(await file.arrayBuffer());
+      const sb = supabase();
+      let rows: Record<string, unknown>[];
+      if (kind === "inventory") {
+        rows = [...parseInventory(text)].map(([sku, v]) => ({ sku, fulfillable: v.fulfillable, inbound: v.inbound }));
+      } else {
+        rows = [...parseSales(text)].map(([sku, units]) => ({ sku, units }));
+      }
+      if (rows.length === 0) throw new CsvColumnError("データ行がありません");
+
+      const { data: batch, error } = await sb
+        .from("import_batches")
+        .insert({ company_id: company.id, seller_id: sellerId, kind, file_name: file.name, row_count: rows.length })
+        .select("id")
+        .single();
+      if (error || !batch) throw new Error(error?.message ?? "取込記録を作れませんでした");
+
+      const table = kind === "inventory" ? "inventory_snapshots" : "sales_snapshots";
+      for (let i = 0; i < rows.length; i += 500) {
+        const chunk = rows.slice(i, i + 500).map((r) => ({ ...r, batch_id: batch.id, company_id: company.id, seller_id: sellerId }));
+        const { error: e2 } = await sb.from(table).insert(chunk);
+        if (e2) {
+          await sb.from("import_batches").delete().eq("id", batch.id); // 途中で失敗した取込は残さない
+          throw new Error(e2.message);
+        }
+      }
+      setMessage({ ok: true, text: `${file.name} を取り込みました（${rows.length} SKU）` });
+      load();
+    } catch (e) {
+      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const sellerName = (id: string) => sellers.find((s) => s.id === id)?.name ?? "-";
+  const kindName = (k: string) => KINDS.find((x) => x.kind === k)?.label ?? (k === "products" ? "商品マスタ" : k);
+
+  return (
+    <div className="space-y-6">
+      <h1 className="text-xl font-bold">CSV取込（週1回）</h1>
+      {sellers.length === 0 ? (
+        <p className="card text-sm text-slate-600">先に「仕入れ先・セラー」でセラーを登録してください。</p>
+      ) : (
+        <div className="card space-y-4">
+          <label className="flex items-center gap-3 text-sm">
+            セラー
+            <select className="input" value={sellerId} onChange={(e) => setSellerId(e.target.value)}>
+              {sellers.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {KINDS.map((k) => (
+              <label key={k.kind} className="cursor-pointer rounded-xl bg-slate-50 p-4 ring-1 ring-slate-100 hover:bg-indigo-50">
+                <div className="font-medium">{k.label}</div>
+                <div className="mt-1 text-xs text-slate-500">{k.hint}</div>
+                <div className="mt-3 text-xs text-indigo-700">{busy === k.kind ? "取込中…" : "ファイルを選ぶ"}</div>
+                <input
+                  type="file"
+                  accept=".csv,.txt,.tsv"
+                  className="hidden"
+                  disabled={busy !== null}
+                  onChange={(e) => {
+                    onFile(k.kind, e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+          {message && <p className={`text-sm ${message.ok ? "text-emerald-700" : "text-red-600"}`}>{message.text}</p>}
+        </div>
+      )}
+
+      <div className="card">
+        <h2 className="mb-3 text-sm font-medium text-slate-500">最近の取込</h2>
+        <table className="min-w-full">
+          <thead>
+            <tr>
+              <th className="th">日時</th>
+              <th className="th">セラー</th>
+              <th className="th">種類</th>
+              <th className="th">ファイル</th>
+              <th className="th text-right">件数</th>
+            </tr>
+          </thead>
+          <tbody>
+            {history.map((b) => (
+              <tr key={b.id} className="border-t border-slate-50">
+                <td className="td">{new Date(b.imported_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</td>
+                <td className="td">{b.seller_id ? sellerName(b.seller_id) : "-"}</td>
+                <td className="td">{kindName(b.kind)}</td>
+                <td className="td">{b.file_name}</td>
+                <td className="td text-right">{b.row_count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
