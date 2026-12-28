@@ -25,9 +25,21 @@ export type Planning = {
   missingImports: string[]; // 取込が無いセラー×種類
 };
 
-function must<T>(res: { data: unknown; error: { message: string } | null }): T {
+export function must<T>(res: { data: unknown; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
   return res.data as T;
+}
+
+const PAGE = 1000;
+
+/** Supabase は1回に最大1000行しか返さないので、全部そろうまで続きを読む（並び順は呼び出し側で固定すること） */
+export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = must<T[]>(await page(from, from + PAGE - 1));
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
 }
 
 /** 発注提案に必要なデータを読み込んで計算する（company は RLS でも検証される） */
@@ -36,7 +48,7 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   const weekStart = mondayOf(today);
 
   const [products, sellers, suppliers, batches, budgets, openOrders] = await Promise.all([
-    sb.from("products").select("*").eq("company_id", companyId).eq("active", true).order("sku").then(must<Product[]>),
+    fetchAll<Product>((from, to) => sb.from("products").select("*").eq("company_id", companyId).eq("active", true).order("sku").order("id").range(from, to)),
     sb.from("sellers").select("*").eq("company_id", companyId).then(must<Seller[]>),
     sb.from("suppliers").select("*").eq("company_id", companyId).then(must<Supplier[]>),
     sb
@@ -83,8 +95,12 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   const batchIds = [...latest.values()];
   const [sales, inventory] = batchIds.length
     ? await Promise.all([
-        sb.from("sales_snapshots").select("batch_id, seller_id, sku, units").in("batch_id", batchIds).then(must<{ batch_id: string; seller_id: string; sku: string; units: number }[]>),
-        sb.from("inventory_snapshots").select("seller_id, sku, fulfillable, inbound").in("batch_id", batchIds).then(must<{ seller_id: string; sku: string; fulfillable: number; inbound: number }[]>),
+        fetchAll<{ batch_id: string; seller_id: string; sku: string; units: number }>((from, to) =>
+          sb.from("sales_snapshots").select("batch_id, seller_id, sku, units").in("batch_id", batchIds).order("id").range(from, to),
+        ),
+        fetchAll<{ seller_id: string; sku: string; fulfillable: number; inbound: number }>((from, to) =>
+          sb.from("inventory_snapshots").select("seller_id, sku, fulfillable, inbound").in("batch_id", batchIds).order("id").range(from, to),
+        ),
       ])
     : [[], []];
 
