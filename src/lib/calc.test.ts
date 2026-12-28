@@ -123,8 +123,15 @@ describe("週の計算", () => {
     expect(mondayOf("2026-12-28")).toBe("2026-12-28");
   });
   it("予算サイクル内の週番号", () => {
+    // 12/24(木)開始：最初の発注日 12/28(月)の週が1週目。開始〜日曜も1週目
     expect(weekIndexOf("2026-12-24", "2026-12-24", 5)).toBe(1);
-    expect(weekIndexOf("2026-12-24", "2026-12-28", 5)).toBe(2);
+    expect(weekIndexOf("2026-12-24", "2026-12-27", 5)).toBe(1);
+    expect(weekIndexOf("2026-12-24", "2026-12-28", 5)).toBe(1);
+    expect(weekIndexOf("2026-12-24", "2027-01-04", 5)).toBe(2);
     expect(weekIndexOf("2026-12-24", "2027-03-01", 5)).toBe(5);
+    // 月曜開始ならその週が1週目
+    expect(weekIndexOf("2026-12-28", "2026-12-28", 4)).toBe(1);
+    expect(weekIndexOf("2026-12-28", "2027-01-03", 4)).toBe(1);
+    expect(weekIndexOf("2026-12-28", "2027-01-04", 4)).toBe(2);
   });
 });

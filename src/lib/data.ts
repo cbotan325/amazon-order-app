@@ -125,25 +125,29 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   let weekIndex: number | null = null;
   let ordersThisWeek = 0;
 
-  const cycleFrom = budget ? mondayOf(budget.cycle_start) : weekStart;
+  // 発注確定日（日本時間）で「何週目の発注か」を決める。予算がないときは月曜始まりの今週だけを見る。
   const spentRows = await sb
     .from("purchase_orders")
-    .select("id, week_start, status, purchase_order_items(amount)")
+    .select("id, confirmed_at, purchase_order_items(amount)")
     .eq("company_id", companyId)
-    .gte("week_start", cycleFrom)
+    .gte("confirmed_at", `${budget ? budget.cycle_start : weekStart}T00:00:00+09:00`)
     .in("status", ["confirmed", "received"])
-    .then(must<{ id: string; week_start: string; purchase_order_items: { amount: number }[] }[]>);
+    .then(must<{ id: string; confirmed_at: string; purchase_order_items: { amount: number }[] }[]>);
+  const currentWeek = budget ? weekIndexOf(budget.cycle_start, today, budget.weeks) : 0;
   let spentBefore = 0;
   for (const po of spentRows) {
+    const day = jstDate(po.confirmed_at);
+    if (budget && day > budget.cycle_end) continue;
     const amt = po.purchase_order_items.reduce((s, i) => s + i.amount, 0);
-    if (po.week_start === weekStart) {
+    const idx = budget ? weekIndexOf(budget.cycle_start, day, budget.weeks) : mondayOf(day) === weekStart ? 0 : -1;
+    if (idx === currentWeek) {
       spentThisWeek += amt;
       ordersThisWeek += 1;
-    } else if (po.week_start < weekStart) spentBefore += amt;
+    } else if (idx < currentWeek) spentBefore += amt;
   }
 
   if (budget) {
-    weekIndex = weekIndexOf(budget.cycle_start, today, budget.weeks);
+    weekIndex = currentWeek;
     const override = await sb
       .from("budget_week_caps")
       .select("cap_override")
@@ -183,4 +187,9 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   }));
 
   return { today, weekStart, budget, weekIndex, cap, spentThisWeek, remaining, ordersThisWeek, rows, missingImports };
+}
+
+/** ISO日時 → 日本時間の日付（YYYY-MM-DD） */
+function jstDate(iso: string): string {
+  return new Date(Date.parse(iso) + 9 * 3600000).toISOString().slice(0, 10);
 }

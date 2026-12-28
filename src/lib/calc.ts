@@ -142,10 +142,22 @@ export function mondayOf(date: string): string {
   return dt.toISOString().slice(0, 10);
 }
 
-/** 予算サイクル内の何週目か（月曜始まり、1〜weeks に収める） */
+/**
+ * 予算サイクル内の何週目か（1〜weeks に収める）。
+ * 週は「発注週」で数える：サイクル開始日以降の最初の月曜日の週が1週目。
+ * 開始日が月曜以外のとき、最初の月曜より前の日（開始日〜日曜）も1週目に含める。
+ */
 export function weekIndexOf(cycleStart: string, date: string, weeks: number): number {
-  const a = Date.parse(mondayOf(cycleStart) + "T00:00:00Z");
+  const startMonday = mondayOf(cycleStart);
+  const firstOrderMonday = startMonday === cycleStart ? startMonday : addDays(startMonday, 7);
+  const a = Date.parse(firstOrderMonday + "T00:00:00Z");
   const b = Date.parse(mondayOf(date) + "T00:00:00Z");
-  const idx = Math.floor((b - a) / (7 * 86400000)) + 1;
+  const idx = b < a ? 1 : Math.floor((b - a) / (7 * 86400000)) + 1;
   return Math.min(Math.max(idx, 1), weeks);
+}
+
+function addDays(date: string, days: number): string {
+  const dt = new Date(date + "T00:00:00Z");
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
 }
