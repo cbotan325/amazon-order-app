@@ -27,7 +27,7 @@ PGURL=postgres://...空のテスト用DB... npm run test:db   # マイグレー�
 2. Authentication > Sign In / Providers で「Allow new users to sign up」をオフにする。Users から久留さんのユーザーを作る。
 3. SQL エディタで `supabase/migrations/` のSQLを古い順に流す。続けて `supabase/tests/rls_test.sql` を流し、`RLS test: OK` が出ることを確認する（最後に rollback するのでデータは残らない）。
 4. `supabase/setup-company.sql` の会社名とメールを書き換えて流す。
-5. Vercel：このリポジトリでプロジェクトを作り、環境変数 `NEXT_PUBLIC_SUPABASE_URL` と `NEXT_PUBLIC_SUPABASE_ANON_KEY` を入れる。
+5. Vercel：connectdots チームの amazon-order-app プロジェクト（作成済み・このリポジトリと連携済み）に、環境変数 `NEXT_PUBLIC_SUPABASE_URL` と `NEXT_PUBLIC_SUPABASE_ANON_KEY` を Config 型で入れる（`NEXT_PUBLIC_` の変数は Secret にできない）。main へのマージが本番反映、それ以外のブランチはプレビュー。
 6. GitHub：Settings > Secrets and variables > Actions に `SUPABASE_DB_URL`（Supabase の Connect > Session pooler の接続文字列）を入れる。Actions の「weekly-db-backup」を手動で1回動かして確認する。
 
 ## 運用（週1回）
