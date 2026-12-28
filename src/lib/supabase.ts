@@ -13,6 +13,7 @@ export function supabase(): SupabaseClient {
   if (!url || !key) {
     throw new Error("NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY が設定されていません");
   }
-  client = createClient(url, key);
+  // ダッシュボードの「API URL」（…/rest/v1/ つき）を貼っても動くように、ドメイン部分だけを使う
+  client = createClient(new URL(url.trim()).origin, key.trim());
   return client;
 }
