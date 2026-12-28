@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { MAX_CSV_BYTES, decodeCsv, parseProducts } from "@/lib/csv";
+import { fetchAll } from "@/lib/data";
 import { yen } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
 import type { Product, Seller, Supplier } from "@/lib/types";
@@ -24,11 +25,11 @@ export default function ProductsPage() {
   async function load() {
     const sb = supabase();
     const [p, s, sup] = await Promise.all([
-      sb.from("products").select("*").eq("company_id", company.id).order("sku"),
+      fetchAll<Product>((from, to) => sb.from("products").select("*").eq("company_id", company.id).order("sku").order("id").range(from, to)),
       sb.from("sellers").select("*").eq("company_id", company.id).order("name"),
       sb.from("suppliers").select("*").eq("company_id", company.id).order("name"),
     ]);
-    setProducts(p.data ?? []);
+    setProducts(p);
     setSellers(s.data ?? []);
     setSellerId((cur) => cur || s.data?.[0]?.id || "");
     setSuppliers(sup.data ?? []);
@@ -36,7 +37,9 @@ export default function ProductsPage() {
 
   // 会社が変わったら読み直す（取得はDBからの非同期読み込みのみ。定期的な再取得はしない）
   useEffect(() => {
-    void Promise.resolve().then(load);
+    void Promise.resolve()
+      .then(load)
+      .catch((e) => setMessage({ ok: false, text: `読み込みに失敗しました：${e instanceof Error ? e.message : String(e)}` }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company.id]);
 

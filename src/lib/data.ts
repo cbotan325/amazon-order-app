@@ -47,6 +47,7 @@ export async function fetchAll<T>(page: (from: number, to: number) => PromiseLik
 export async function loadPlanning(companyId: string, today: string): Promise<Planning> {
   const sb = supabase();
   const weekStart = mondayOf(today);
+  const receivedSince = new Date(Date.now() - 30 * 86400000).toISOString();
 
   const [products, sellers, suppliers, batches, budgets, openOrders] = await Promise.all([
     fetchAll<Product>((from, to) => sb.from("products").select("*").eq("company_id", companyId).eq("active", true).order("sku").order("id").range(from, to)),
@@ -70,13 +71,16 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
       .limit(1)
       .then(must<Budget[]>),
     // 発注済み（未着）と、入荷済みでもまだFBA在庫CSVに出ていない可能性があるもの（直近30日）
-    sb
-      .from("purchase_order_items")
-      .select("product_id, qty, purchase_orders!inner(status, received_at)")
-      .eq("company_id", companyId)
-      .in("purchase_orders.status", ["confirmed", "received"])
-      .or(`received_at.is.null,received_at.gte.${new Date(Date.now() - 30 * 86400000).toISOString()}`, { referencedTable: "purchase_orders" })
-      .then(must<{ product_id: string; qty: number; purchase_orders: { status: string; received_at: string | null } }[]>),
+    fetchAll<{ product_id: string; qty: number; purchase_orders: { status: string; received_at: string | null } }>((from, to) =>
+      sb
+        .from("purchase_order_items")
+        .select("product_id, qty, purchase_orders!inner(status, received_at)")
+        .eq("company_id", companyId)
+        .in("purchase_orders.status", ["confirmed", "received"])
+        .or(`received_at.is.null,received_at.gte.${receivedSince}`, { referencedTable: "purchase_orders" })
+        .order("id")
+        .range(from, to),
+    ),
   ]);
 
   // セラー×種類ごとの最新の取込（過去の週をあとから取り込んでも古い販売数を使わない）
