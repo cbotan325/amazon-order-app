@@ -1,6 +1,7 @@
 import Papa from "papaparse";
-import { INVENTORY_COLUMNS, PRODUCT_COLUMNS, SALES_COLUMNS } from "./csv-columns";
+import { INVENTORY_COLUMNS, PRODUCT_COLUMNS, SALES_ANALYSIS_COLUMNS, SALES_COLUMNS } from "./csv-columns";
 import { toInt } from "./format";
+import { sumMetrics, type Metrics } from "./sales";
 
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
 
@@ -37,18 +38,58 @@ function require(headers: string[], candidates: string[], label: string): string
   return h;
 }
 
-/** 販売数CSV → SKUごとの販売数（同じSKUの行は合計） */
-export function parseSales(text: string): Map<string, number> {
+const ANALYSIS_LABELS = { sessions: "アクセス数", pageViews: "閲覧数", buyBoxPct: "カート獲得率", sales: "売上額" };
+
+/** 全角・半角や空白の違いを無視して列を探す */
+function pickLoose(headers: string[], candidates: string[]): string | null {
+  const norm = (x: string) => x.normalize("NFKC").replace(/\s/g, "").toLowerCase();
+  for (const c of candidates) {
+    const h = headers.find((x) => norm(x) === norm(c));
+    if (h) return h;
+  }
+  return null;
+}
+
+/** "95.5%" → 95.5。読めない値や範囲外は null */
+function toPct(v: string | undefined): number | null {
+  const t = (v ?? "").replace(/[%％,\s]/g, "");
+  const n = Number(t);
+  return t !== "" && Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
+}
+
+/** 販売数CSV → SKUごとの数字（同じSKUの行は合計）。missing は見つからなかった分析用の列。 */
+export function parseSalesReport(text: string): { bySku: Map<string, Metrics>; missing: string[] } {
   const { rows, headers } = parseRows(text);
   const skuCol = require(headers, SALES_COLUMNS.sku, "SKU");
   const unitsCol = require(headers, SALES_COLUMNS.units, "販売数");
-  const out = new Map<string, number>();
+  const keys = Object.keys(ANALYSIS_LABELS) as (keyof typeof ANALYSIS_LABELS)[];
+  const cols = Object.fromEntries(keys.map((k) => [k, pickLoose(headers, SALES_ANALYSIS_COLUMNS[k])])) as Record<keyof typeof ANALYSIS_LABELS, string | null>;
+  const count = (r: Row, col: string | null) => {
+    const n = col ? toInt(r[col]) : null;
+    return n === null ? null : Math.max(0, n);
+  };
+  const lists = new Map<string, Metrics[]>();
   for (const r of rows) {
     const sku = (r[skuCol] ?? "").trim();
     if (!sku) continue;
-    out.set(sku, (out.get(sku) ?? 0) + Math.max(0, toInt(r[unitsCol]) ?? 0));
+    const metrics: Metrics = {
+      units: Math.max(0, toInt(r[unitsCol]) ?? 0),
+      sessions: count(r, cols.sessions),
+      pageViews: count(r, cols.pageViews),
+      sales: count(r, cols.sales),
+      buyBoxPct: cols.buyBoxPct ? toPct(r[cols.buyBoxPct]) : null,
+    };
+    lists.set(sku, [...(lists.get(sku) ?? []), metrics]);
   }
-  return out;
+  return {
+    bySku: new Map([...lists].map(([sku, list]) => [sku, sumMetrics(list)])),
+    missing: keys.filter((k) => !cols[k]).map((k) => ANALYSIS_LABELS[k]),
+  };
+}
+
+/** 販売数CSV → SKUごとの販売数（同じSKUの行は合計） */
+export function parseSales(text: string): Map<string, number> {
+  return new Map([...parseSalesReport(text).bySku].map(([sku, m]) => [sku, m.units]));
 }
 
 /** FBA在庫CSV → SKUごとの販売可能数と納品中の数 */

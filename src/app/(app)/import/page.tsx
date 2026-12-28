@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
-import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSales } from "@/lib/csv";
+import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSalesReport } from "@/lib/csv";
+import { todayJst } from "@/lib/format";
+import { addDays } from "@/lib/sales";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
 
@@ -13,12 +15,13 @@ const KINDS: { kind: Kind; label: string; hint: string }[] = [
   { kind: "inventory", label: "FBA在庫", hint: "FBA在庫レポート（販売可能数・納品中を含むもの）" },
 ];
 
-type BatchRow = { id: string; seller_id: string; kind: string; file_name: string; row_count: number; imported_at: string };
+type BatchRow = { id: string; seller_id: string; kind: string; file_name: string; row_count: number; imported_at: string; period_start: string | null; period_end: string | null };
 
 export default function ImportPage() {
   const { company } = useCompany();
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [sellerId, setSellerId] = useState("");
+  const [periodEnd, setPeriodEnd] = useState(() => addDays(todayJst(), -1));
   const [history, setHistory] = useState<BatchRow[]>([]);
   const [busy, setBusy] = useState<Kind | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -27,7 +30,7 @@ export default function ImportPage() {
     const sb = supabase();
     const [s, b] = await Promise.all([
       sb.from("sellers").select("*").eq("company_id", company.id).order("name"),
-      sb.from("import_batches").select("id, seller_id, kind, file_name, row_count, imported_at").eq("company_id", company.id).order("imported_at", { ascending: false }).limit(20),
+      sb.from("import_batches").select("id, seller_id, kind, file_name, row_count, imported_at, period_start, period_end").eq("company_id", company.id).order("imported_at", { ascending: false }).limit(20),
     ]);
     setSellers(s.data ?? []);
     setSellerId((cur) => cur || s.data?.[0]?.id || "");
@@ -47,21 +50,37 @@ export default function ImportPage() {
       setMessage({ ok: false, text: "ファイルが大きすぎます（5MBまで）" });
       return;
     }
+    if (kind !== "inventory" && (!periodEnd || periodEnd > todayJst())) {
+      setMessage({ ok: false, text: "販売数の期間の最終日を、今日までの日付で選んでください" });
+      return;
+    }
     setBusy(kind);
     try {
       const text = decodeCsv(await file.arrayBuffer());
       const sb = supabase();
       let rows: Record<string, unknown>[];
+      let missing: string[] = [];
       if (kind === "inventory") {
         rows = [...parseInventory(text)].map(([sku, v]) => ({ sku, fulfillable: v.fulfillable, inbound: v.inbound }));
       } else {
-        rows = [...parseSales(text)].map(([sku, units]) => ({ sku, units }));
+        const report = parseSalesReport(text);
+        missing = report.missing;
+        rows = [...report.bySku].map(([sku, m]) => ({
+          sku,
+          units: m.units,
+          sessions: m.sessions,
+          page_views: m.pageViews,
+          sales_amount: m.sales,
+          buy_box_pct: m.buyBoxPct,
+        }));
       }
       if (rows.length === 0) throw new CsvColumnError("データ行がありません");
 
+      // CSVには日付が無いので、選んだ最終日から期間を決める
+      const period = kind === "inventory" ? {} : { period_start: addDays(periodEnd, kind === "sales_30d" ? -29 : -6), period_end: periodEnd };
       const { data: batch, error } = await sb
         .from("import_batches")
-        .insert({ company_id: company.id, seller_id: sellerId, kind, file_name: file.name, row_count: rows.length })
+        .insert({ company_id: company.id, seller_id: sellerId, kind, file_name: file.name, row_count: rows.length, ...period })
         .select("id")
         .single();
       if (error || !batch) throw new Error(error?.message ?? "取込記録を作れませんでした");
@@ -75,7 +94,7 @@ export default function ImportPage() {
           throw new Error(e2.message);
         }
       }
-      setMessage({ ok: true, text: `${file.name} を取り込みました（${rows.length} SKU）` });
+      setMessage({ ok: true, text: `${file.name} を取り込みました（${rows.length} SKU）${missing.length ? `。CSVに見つからなかった列：${missing.join("、")}（売上分析では不明になります）` : ""}` });
       load();
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
@@ -103,6 +122,14 @@ export default function ImportPage() {
                 </option>
               ))}
             </select>
+          </label>
+          <label className="flex flex-wrap items-center gap-3 text-sm">
+            販売数の期間の最終日
+            <input type="date" className="input" value={periodEnd} max={todayJst()} onChange={(e) => setPeriodEnd(e.target.value)} />
+            <span className="text-xs text-slate-500">
+              {periodEnd && `7日分なら ${addDays(periodEnd, -6)}〜${periodEnd}、30日分なら ${addDays(periodEnd, -29)}〜${periodEnd}。`}
+              セラーセントラルで選んだ期間と同じにしてください
+            </span>
           </label>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             {KINDS.map((k) => (
@@ -135,6 +162,7 @@ export default function ImportPage() {
               <th className="th">日時</th>
               <th className="th">セラー</th>
               <th className="th">種類</th>
+              <th className="th">期間</th>
               <th className="th">ファイル</th>
               <th className="th text-right">件数</th>
             </tr>
@@ -145,6 +173,7 @@ export default function ImportPage() {
                 <td className="td">{new Date(b.imported_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</td>
                 <td className="td">{b.seller_id ? sellerName(b.seller_id) : "-"}</td>
                 <td className="td">{kindName(b.kind)}</td>
+                <td className="td">{b.period_end ? `${b.period_start}〜${b.period_end}` : "-"}</td>
                 <td className="td">{b.file_name}</td>
                 <td className="td text-right">{b.row_count}</td>
               </tr>

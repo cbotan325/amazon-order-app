@@ -23,6 +23,7 @@ const NAV = [
   { href: "/products", label: "商品" },
   { href: "/settings", label: "仕入れ先・セラー" },
   { href: "/budget", label: "予算" },
+  { href: "/sales", label: "売上分析" },
 ];
 
 const STORAGE_KEY = "currentCompanyId";

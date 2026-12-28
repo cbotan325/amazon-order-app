@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { CsvColumnError, decodeCsv, parseInventory, parseProducts, parseSales } from "./csv";
+import { CsvColumnError, decodeCsv, parseInventory, parseProducts, parseSales, parseSalesReport } from "./csv";
 
 describe("CSV", () => {
   it("販売数：同じSKUは合計、カンマ入り数値も読む", () => {
     const m = parseSales('SKU,注文された商品点数\nA,"1,200"\nA,3\nB,0\n');
     expect(m.get("A")).toBe(1203);
     expect(m.get("B")).toBe(0);
+  });
+  it("販売CSV：分析用の列を読む（全角半角の違いは無視、B2Bの列は使わない）", () => {
+    const t = 'SKU,セッション数 – B2B,セッション数 - 合計,ページビュー数 - 合計,おすすめ商品(推奨出品)の表示率,注文された商品点数,注文商品の売上額\nA,3,"1,000","1,500",95.50%,50,"￥100,000"\n';
+    const { bySku, missing } = parseSalesReport(t);
+    expect(missing).toEqual([]);
+    expect(bySku.get("A")).toEqual({ units: 50, sessions: 1000, pageViews: 1500, sales: 100000, buyBoxPct: 95.5 });
+  });
+  it("販売CSV：分析用の列が無くても販売数は読め、無い列が分かる", () => {
+    const { bySku, missing } = parseSalesReport("SKU,注文された商品点数\nA,3\n");
+    expect(bySku.get("A")).toEqual({ units: 3, sessions: null, pageViews: null, sales: null, buyBoxPct: null });
+    expect(missing).toEqual(["アクセス数", "閲覧数", "カート獲得率", "売上額"]);
   });
   it("FBA在庫：タブ区切り、納品中は複数列の合計", () => {
     const t = "sku\tafn-fulfillable-quantity\tafn-inbound-shipped-quantity\tafn-inbound-receiving-quantity\nA\t10\t5\t2\n";

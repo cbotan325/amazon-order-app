@@ -2,6 +2,7 @@
 
 import { supabase } from "./supabase";
 import { mondayOf, planOrders, weekCap, weekIndexOf, type ProductInput, type ProductPlan } from "./calc";
+import { jstDate, latestBatches } from "./sales";
 import type { Budget, Product, Seller, Supplier } from "./types";
 
 export type PlanningRow = {
@@ -25,9 +26,21 @@ export type Planning = {
   missingImports: string[]; // 取込が無いセラー×種類
 };
 
-function must<T>(res: { data: unknown; error: { message: string } | null }): T {
+export function must<T>(res: { data: unknown; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
   return res.data as T;
+}
+
+const PAGE = 1000;
+
+/** Supabase は1回に最大1000行しか返さないので、全部そろうまで続きを読む（並び順は呼び出し側で固定すること） */
+export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = must<T[]>(await page(from, from + PAGE - 1));
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
 }
 
 /** 発注提案に必要なデータを読み込んで計算する（company は RLS でも検証される） */
@@ -36,17 +49,17 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   const weekStart = mondayOf(today);
 
   const [products, sellers, suppliers, batches, budgets, openOrders] = await Promise.all([
-    sb.from("products").select("*").eq("company_id", companyId).eq("active", true).order("sku").then(must<Product[]>),
+    fetchAll<Product>((from, to) => sb.from("products").select("*").eq("company_id", companyId).eq("active", true).order("sku").order("id").range(from, to)),
     sb.from("sellers").select("*").eq("company_id", companyId).then(must<Seller[]>),
     sb.from("suppliers").select("*").eq("company_id", companyId).then(must<Supplier[]>),
     sb
       .from("import_batches")
-      .select("id, seller_id, kind, imported_at")
+      .select("id, seller_id, kind, imported_at, period_end")
       .eq("company_id", companyId)
       .in("kind", ["sales_30d", "sales_7d", "inventory"])
       .order("imported_at", { ascending: false })
-      .limit(200)
-      .then(must<{ id: string; seller_id: string; kind: string; imported_at: string }[]>),
+      .limit(1000)
+      .then(must<{ id: string; seller_id: string; kind: string; imported_at: string; period_end: string | null }[]>),
     sb
       .from("budgets")
       .select("*")
@@ -66,12 +79,8 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
       .then(must<{ product_id: string; qty: number; purchase_orders: { status: string; received_at: string | null } }[]>),
   ]);
 
-  // セラー×種類ごとの最新の取込
-  const latest = new Map<string, string>();
-  for (const b of batches) {
-    const key = `${b.seller_id}:${b.kind}`;
-    if (!latest.has(key)) latest.set(key, b.id);
-  }
+  // セラー×種類ごとの最新の取込（過去の週をあとから取り込んでも古い販売数を使わない）
+  const latest = latestBatches(batches);
   const missingImports: string[] = [];
   const kindLabel: Record<string, string> = { sales_30d: "販売数(30日)", sales_7d: "販売数(7日)", inventory: "FBA在庫" };
   for (const s of sellers) {
@@ -80,11 +89,15 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
     }
   }
 
-  const batchIds = [...latest.values()];
+  const batchIds = [...latest.values()].map((b) => b.id);
   const [sales, inventory] = batchIds.length
     ? await Promise.all([
-        sb.from("sales_snapshots").select("batch_id, seller_id, sku, units").in("batch_id", batchIds).then(must<{ batch_id: string; seller_id: string; sku: string; units: number }[]>),
-        sb.from("inventory_snapshots").select("seller_id, sku, fulfillable, inbound").in("batch_id", batchIds).then(must<{ seller_id: string; sku: string; fulfillable: number; inbound: number }[]>),
+        fetchAll<{ batch_id: string; seller_id: string; sku: string; units: number }>((from, to) =>
+          sb.from("sales_snapshots").select("batch_id, seller_id, sku, units").in("batch_id", batchIds).order("id").range(from, to),
+        ),
+        fetchAll<{ seller_id: string; sku: string; fulfillable: number; inbound: number }>((from, to) =>
+          sb.from("inventory_snapshots").select("seller_id, sku, fulfillable, inbound").in("batch_id", batchIds).order("id").range(from, to),
+        ),
       ])
     : [[], []];
 
@@ -187,9 +200,4 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   }));
 
   return { today, weekStart, budget, weekIndex, cap, spentThisWeek, remaining, ordersThisWeek, rows, missingImports };
-}
-
-/** ISO日時 → 日本時間の日付（YYYY-MM-DD） */
-function jstDate(iso: string): string {
-  return new Date(Date.parse(iso) + 9 * 3600000).toISOString().slice(0, 10);
 }
