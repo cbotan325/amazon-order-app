@@ -17,7 +17,14 @@ export default function LoginPage() {
     setError(null);
     const { error } = await supabase().auth.signInWithPassword({ email, password });
     setBusy(false);
-    if (error) setError("メールアドレスかパスワードが違います");
+    if (error) {
+      // パスワード違い以外（接続先・キーの設定ミスなど）は原因がわかるようにそのまま出す
+      setError(
+        error.code === "invalid_credentials"
+          ? "メールアドレスかパスワードが違います"
+          : `ログインできませんでした：${error.message}${error.code ? `（${error.code}）` : ""}`,
+      );
+    }
     else router.replace("/");
   }
 
