@@ -9,10 +9,32 @@ import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
 
 type Kind = "sales_30d" | "sales_7d" | "inventory";
-const KINDS: { kind: Kind; label: string; hint: string }[] = [
-  { kind: "sales_30d", label: "販売数（直近30日）", hint: "ビジネスレポート（子ASIN別）を直近30日で出力" },
-  { kind: "sales_7d", label: "販売数（直近7日）", hint: "同じレポートを直近7日で出力" },
-  { kind: "inventory", label: "FBA在庫", hint: "FBA在庫レポート（販売可能数・納品中を含むもの）" },
+const KINDS: { kind: Kind; label: string; report: string; hint: string }[] = [
+  { kind: "sales_30d", label: "販売数（直近30日）", report: "ビジネスレポート「（子）商品別 詳細ページ 売上・トラフィック」", hint: "期間を30日にして落としたCSV" },
+  { kind: "sales_7d", label: "販売数（直近7日）", report: "ビジネスレポート「（子）商品別 詳細ページ 売上・トラフィック」", hint: "期間を7日にして落としたCSV（30日と同じレポート）" },
+  { kind: "inventory", label: "FBA在庫", report: "「FBA在庫管理」レポート", hint: "期間の指定はなし。取り込む直前に落とす" },
+];
+
+// セラーセントラルのメニュー名は変わることがある。実際の画面と違ったらここを直す。
+const GUIDE: { title: string; steps: string[]; columns: string }[] = [
+  {
+    title: "販売数（30日・7日）の落とし方",
+    steps: [
+      "セラーセントラルの「レポート」→「ビジネスレポート」を開く",
+      "左のメニューで「（子）商品別 詳細ページ 売上・トラフィック」を選ぶ。SKU別の表示を選べるときはSKU別にする",
+      "期間を30日にして「ダウンロード（.csv）」。続けて7日にして、もう1つ落とす。最終日は2つとも同じにする",
+    ],
+    columns: "必要な列：SKU、注文された商品点数。売上分析にはセッション数、ページビュー数、おすすめ出品の獲得率、注文商品の売上額も使う",
+  },
+  {
+    title: "FBA在庫の落とし方",
+    steps: [
+      "左上のメニューの「サプライチェーン」→「サプライチェーンレポート」を開く（以前の画面では「レポート」→「フルフィルメント」）",
+      "在庫の中の「FBA在庫管理」を選ぶ。無いときは「表示を拡大」を押す",
+      "「.csv形式でのダウンロードをリクエスト」を押し、できあがったファイルを保存する",
+    ],
+    columns: "必要な列：sku、afn-fulfillable-quantity（販売可能）、afn-inbound で始まる3列（納品中）",
+  },
 ];
 
 type BatchRow = { id: string; seller_id: string; kind: string; file_name: string; row_count: number; imported_at: string; period_start: string | null; period_end: string | null };
@@ -135,6 +157,7 @@ export default function ImportPage() {
             {KINDS.map((k) => (
               <label key={k.kind} className="cursor-pointer rounded-xl bg-slate-50 p-4 ring-1 ring-slate-100 hover:bg-indigo-50">
                 <div className="font-medium">{k.label}</div>
+                <div className="mt-1 text-xs text-slate-700">{k.report}</div>
                 <div className="mt-1 text-xs text-slate-500">{k.hint}</div>
                 <div className="mt-3 text-xs text-indigo-700">{busy === k.kind ? "取込中…" : "ファイルを選ぶ"}</div>
                 <input
@@ -153,6 +176,31 @@ export default function ImportPage() {
           {message && <p className={`text-sm ${message.ok ? "text-emerald-700" : "text-red-600"}`}>{message.text}</p>}
         </div>
       )}
+
+      <div className="card space-y-4">
+        <div>
+          <h2 className="text-sm font-medium">取り込むCSV</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            1セラーにつき、下の2種類のレポートから3つのファイルを落とします。セラーごとにログインを切り替えて落とし、上の「セラー」を合わせて取り込んでください。商品名や原価の一覧（商品マスタ）は「商品」の画面で取り込みます。
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          {GUIDE.map((g) => (
+            <section key={g.title}>
+              <h3 className="text-sm font-medium">{g.title}</h3>
+              <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+                {g.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+              <p className="mt-2 text-xs text-slate-500">{g.columns}</p>
+            </section>
+          ))}
+        </div>
+        <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+          ビジネスレポートは「カスタム分析」への切り替えが案内されています。カスタム分析から落としたExcelファイルは、まだ取り込めません。
+        </p>
+      </div>
 
       <div className="card">
         <h2 className="mb-3 text-sm font-medium text-slate-500">最近の取込</h2>
