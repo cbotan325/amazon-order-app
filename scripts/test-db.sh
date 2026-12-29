@@ -8,3 +8,4 @@ psql "$PGURL" -v ON_ERROR_STOP=1 -q -f supabase/tests/local-auth-stub.sql
 for f in supabase/migrations/*.sql; do psql "$PGURL" -v ON_ERROR_STOP=1 -q -f "$f"; done
 psql "$PGURL" -v ON_ERROR_STOP=1 -q -f supabase/tests/rls_test.sql
 psql "$PGURL" -v ON_ERROR_STOP=1 -q -f supabase/tests/sales_analysis_rls_test.sql
+psql "$PGURL" -v ON_ERROR_STOP=1 -q -f supabase/tests/budget_cashflow_rls_test.sql

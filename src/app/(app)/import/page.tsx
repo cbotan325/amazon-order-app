@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { ImportConfirm } from "@/components/ImportConfirm";
 import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSalesReport, resolveAsins, type AsinProblem } from "@/lib/csv";
-import { fetchAll } from "@/lib/data";
+import { fetchAll } from "@/lib/query";
 import { todayJst } from "@/lib/format";
 import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { addDays } from "@/lib/sales";

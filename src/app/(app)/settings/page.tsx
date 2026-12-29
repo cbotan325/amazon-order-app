@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
+import { MethodSelect } from "@/components/fields";
 import { supabase } from "@/lib/supabase";
 import type { Seller, Supplier } from "@/lib/types";
 
@@ -50,6 +51,7 @@ export default function SettingsPage() {
               <th className="th">仕入れ先</th>
               <th className="th text-right">リードタイム（日）</th>
               <th className="th text-right">FBA受領（日）</th>
+              <th className="th">支払い方法</th>
             </tr>
           </thead>
           <tbody>
@@ -61,6 +63,9 @@ export default function SettingsPage() {
                 </td>
                 <td className="td text-right">
                   <DayInput value={s.fba_receive_days} max={60} onSave={(v) => run(supabase().from("suppliers").update({ fba_receive_days: v }).eq("id", s.id))} />
+                </td>
+                <td className="td">
+                  {s.payment_method ? <MethodSelect label={`${s.name}の支払い方法`} value={s.payment_method} onChange={(v) => run(supabase().from("suppliers").update({ payment_method: v }).eq("id", s.id))} /> : "-"}
                 </td>
               </tr>
             ))}

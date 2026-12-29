@@ -31,6 +31,7 @@ const NAV = [
   { href: "/products", label: "商品" },
   { href: "/settings", label: "仕入れ先・セラー" },
   { href: "/budget", label: "予算" },
+  { href: "/cash", label: "資金確認" },
   { href: "/sales", label: "売上分析" },
 ];
 

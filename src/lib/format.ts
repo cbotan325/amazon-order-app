@@ -1,4 +1,4 @@
-export const yen = (n: number) => `¥${Math.round(n).toLocaleString("ja-JP")}`;
+export const yen = (n: number) => `${Math.round(n) < 0 ? "−" : ""}¥${Math.abs(Math.round(n)).toLocaleString("ja-JP")}`;
 
 /** 日本時間の今日（YYYY-MM-DD） */
 export function todayJst(): string {

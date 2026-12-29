@@ -6,6 +6,7 @@ import { useCompany } from "@/components/AppShell";
 import { loadPlanning, type Planning } from "@/lib/data";
 import { todayJst, yen } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
+import type { PaymentMethod } from "@/lib/types";
 
 type Filter = "all" | "suggested" | "near";
 
@@ -54,12 +55,12 @@ export default function PlanningPage() {
   );
 
   // 仕入れ先ごとにまとめて確定
-  const bySupplier = new Map<string, { name: string; items: { productId: string; qty: number; unitCost: number }[] }>();
+  const bySupplier = new Map<string, { name: string; method: PaymentMethod | undefined; items: { productId: string; qty: number; unitCost: number }[] }>();
   for (const r of data.rows) {
     const qty = qtyOf(r.product.id, r.plan.suggested);
     if (qty <= 0) continue;
     const key = r.product.supplier_id ?? "none";
-    const g = bySupplier.get(key) ?? { name: r.supplier?.name ?? "仕入れ先未設定", items: [] };
+    const g = bySupplier.get(key) ?? { name: r.supplier?.name ?? "仕入れ先未設定", method: r.supplier?.payment_method, items: [] };
     g.items.push({ productId: r.product.id, qty, unitCost: r.product.unit_cost });
     bySupplier.set(key, g);
   }
@@ -78,6 +79,7 @@ export default function PlanningPage() {
         week_start: data.weekStart,
         status: "confirmed",
         confirmed_at: new Date().toISOString(),
+        ...(g.method ? { payment_method: g.method } : {}),
       })
       .select("id")
       .single();
@@ -113,16 +115,38 @@ export default function PlanningPage() {
         <Kpi label="この画面の発注合計" value={yen(total)} tone={overBudget ? "red" : "sky"} sub={overBudget ? `上限を ${yen(data.spentThisWeek + total - data.cap)} 超えています` : `残り ${yen(Math.max(0, data.remaining - total))}`} />
       </div>
 
+      {/* 資金（予算に余裕があっても、お金が足りないことがあるので並べて出す） */}
+      <div className="card flex flex-wrap items-baseline gap-x-8 gap-y-2 text-sm">
+        <h2 className="font-medium text-slate-500">資金確認</h2>
+        {data.cash ? (
+          <>
+            <span>
+              差額 <b className={`text-lg ${data.cash.diff < 0 ? "text-red-700" : ""}`}>{yen(data.cash.diff)}</b>
+            </span>
+            <span className="text-xs text-slate-500">
+              残高 {yen(data.cash.total)}（{data.cash.asOf}時点）− 支払い予定 {yen(data.cash.unpaid)}。これから入る売上は含みません
+            </span>
+          </>
+        ) : (
+          <span className="text-slate-500">残高がまだ入っていません</span>
+        )}
+        {data.budgetLeft !== null && <span>月の予算の残り {yen(data.budgetLeft)}</span>}
+        <Link className="ml-auto text-indigo-700 underline" href="/cash">
+          資金確認を開く
+        </Link>
+      </div>
+
       {/* アラート */}
       <div className="card">
         <h2 className="mb-3 text-sm font-medium text-slate-500">アラート</h2>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {!data.budget && <Alert tone="amber" title="今月の予算が未設定です" body={<Link className="underline" href="/budget">予算を設定する</Link>} />}
           {near.length > 0 && <Alert tone="red" title={`欠品が近い商品が ${near.length} 件あります`} body="在庫日数がリードタイム＋3日を下回っています" onClick={() => setFilter("near")} />}
+          {data.cash?.shortOn && <Alert tone="red" title={`${data.cash.shortOn.date} に ${yen(data.cash.shortOn.short)} 足りなくなります`} body={<>「{data.cash.shortOn.name}」の支払い。これから入る売上は含みません。<Link className="underline" href="/cash">資金確認を開く</Link></>} />}
           {notOrdered && <Alert tone="amber" title="今週はまだ発注していません" body={`週の始まり（${data.weekStart}）から発注確定が0件です`} />}
           {overBudget && <Alert tone="red" title="予算超過" body="今週の上限を超えています。数量を見直してください（確定はできます）" />}
           {data.missingImports.length > 0 && <Alert tone="sky" title="取り込まれていないCSVがあります" body={<Link className="underline" href="/import">{data.missingImports.join("、")}</Link>} />}
-          {near.length === 0 && !notOrdered && !overBudget && data.budget && data.missingImports.length === 0 && <p className="text-sm text-slate-500">いまのところ問題はありません。</p>}
+          {near.length === 0 && !notOrdered && !overBudget && !data.cash?.shortOn && data.budget && data.missingImports.length === 0 && <p className="text-sm text-slate-500">いまのところ問題はありません。</p>}
         </div>
         {message && <p className="mt-3 text-sm text-indigo-700">{message}</p>}
       </div>

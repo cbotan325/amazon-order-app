@@ -6,7 +6,10 @@ export type Supplier = {
   name: string;
   lead_time_days: number;
   fba_receive_days: number;
+  payment_method?: PaymentMethod; // 予算・資金確認のSQLを流すまでは無い
 };
+/** カード・前払い・買掛 */
+export type PaymentMethod = "card" | "prepaid" | "credit";
 export type Product = {
   id: string;
   company_id: string;
@@ -28,7 +31,16 @@ export type Budget = {
   cycle_end: string;
   amount: number;
   weeks: number;
+  // 予算・資金確認のSQLを流すまでは無い
+  sales_target?: number | null;
+  base_rate?: number;
+  carry_over?: number;
 };
+export type BudgetForecast = { id: string; budget_id: string; as_of: string; amount: number; created_at: string };
+export type ExternalOrder = { id: string; order_date: string; payment_method: PaymentMethod; amount: number; memo: string };
+export type CashAccount = { id: string; name: string; sort_order: number; active: boolean };
+export type CashBalance = { account_id: string; as_of: string; amount: number };
+export type ScheduledPayment = { id: string; name: string; due_date: string; amount: number; paid_on: string | null };
 export type PurchaseOrder = {
   id: string;
   company_id: string;

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { ImportConfirm } from "@/components/ImportConfirm";
 import { MAX_CSV_BYTES, decodeCsv, parseProducts } from "@/lib/csv";
-import { fetchAll } from "@/lib/data";
+import { fetchAll } from "@/lib/query";
 import { yen } from "@/lib/format";
 import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { supabase } from "@/lib/supabase";

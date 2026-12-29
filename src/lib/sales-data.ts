@@ -1,6 +1,6 @@
 "use client";
 
-import { fetchAll, must } from "./data";
+import { fetchAll, must } from "./query";
 import {
   addDays,
   decompose,

@@ -1,8 +1,12 @@
 "use client";
 
 import { supabase } from "./supabase";
-import { mondayOf, planOrders, weekCap, weekIndexOf, type ProductInput, type ProductPlan } from "./calc";
-import { jstDate, latestBatches } from "./sales";
+import { budgetStatus } from "./budget";
+import { loadBudgetUses, loadCash, loadForecasts } from "./budget-data";
+import { mondayOf, planOrders, weekIndexOf, type ProductInput, type ProductPlan } from "./calc";
+import { latestBatches } from "./sales";
+import { cashPosition, type CashPosition } from "./cash";
+import { fetchAll, must } from "./query";
 import type { Budget, Product, Seller, Supplier } from "./types";
 
 export type PlanningRow = {
@@ -23,25 +27,10 @@ export type Planning = {
   remaining: number; // 今週の残り（提案に使う額）
   ordersThisWeek: number; // 今週の発注確定数
   rows: PlanningRow[];
+  budgetLeft: number | null; // 月の予算の残り
+  cash: CashPosition | null; // 口座が未登録なら null
   missingImports: string[]; // 取込が無いセラー×種類
 };
-
-export function must<T>(res: { data: unknown; error: { message: string } | null }): T {
-  if (res.error) throw new Error(res.error.message);
-  return res.data as T;
-}
-
-const PAGE = 1000;
-
-/** Supabase は1回に最大1000行しか返さないので、全部そろうまで続きを読む（並び順は呼び出し側で固定すること） */
-export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const rows = must<T[]>(await page(from, from + PAGE - 1));
-    out.push(...rows);
-    if (rows.length < PAGE) return out;
-  }
-}
 
 /** 発注提案に必要なデータを読み込んで計算する（company は RLS でも検証される） */
 export async function loadPlanning(companyId: string, today: string): Promise<Planning> {
@@ -135,45 +124,29 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
     onOrder.set(r.product_id, (onOrder.get(r.product_id) ?? 0) + r.qty);
   }
 
-  // 予算と今週の上限
+  // 予算と今週の上限。予算がないときは月曜始まりの今週だけを見る。
   const budget = budgets[0] ?? null;
-  let cap = 0;
-  let spentThisWeek = 0;
-  let weekIndex: number | null = null;
-  let ordersThisWeek = 0;
-
-  // 発注確定日（日本時間）で「何週目の発注か」を決める。予算がないときは月曜始まりの今週だけを見る。
-  const spentRows = await sb
-    .from("purchase_orders")
-    .select("id, confirmed_at, purchase_order_items(amount)")
-    .eq("company_id", companyId)
-    .gte("confirmed_at", `${budget ? budget.cycle_start : weekStart}T00:00:00+09:00`)
-    .in("status", ["confirmed", "received"])
-    .then(must<{ id: string; confirmed_at: string; purchase_order_items: { amount: number }[] }[]>);
-  const currentWeek = budget ? weekIndexOf(budget.cycle_start, today, budget.weeks) : 0;
-  let spentBefore = 0;
-  for (const po of spentRows) {
-    const day = jstDate(po.confirmed_at);
-    if (budget && day > budget.cycle_end) continue;
-    const amt = po.purchase_order_items.reduce((s, i) => s + i.amount, 0);
-    const idx = budget ? weekIndexOf(budget.cycle_start, day, budget.weeks) : mondayOf(day) === weekStart ? 0 : -1;
-    if (idx === currentWeek) {
-      spentThisWeek += amt;
-      ordersThisWeek += 1;
-    } else if (idx < currentWeek) spentBefore += amt;
-  }
-
-  if (budget) {
-    weekIndex = currentWeek;
-    const override = await sb
-      .from("budget_week_caps")
-      .select("cap_override")
-      .eq("budget_id", budget.id)
-      .eq("week_index", weekIndex)
-      .maybeSingle()
-      .then((r) => must<{ cap_override: number } | null>(r));
-    cap = weekCap({ budget: budget.amount, weeks: budget.weeks, weekIndex, spentBefore, override: override?.cap_override });
-  }
+  const [uses, forecasts, override, cash] = await Promise.all([
+    loadBudgetUses(companyId, budget && budget.cycle_start < weekStart ? budget.cycle_start : weekStart),
+    budget ? loadForecasts(companyId, [budget.id]) : [],
+    budget
+      ? sb
+          .from("budget_week_caps")
+          .select("cap_override")
+          .eq("budget_id", budget.id)
+          .eq("week_index", weekIndexOf(budget.cycle_start, today, budget.weeks))
+          .maybeSingle()
+          .then((r) => must<{ cap_override: number } | null>(r))
+      : null,
+    loadCash(companyId),
+  ]);
+  const status = budget ? budgetStatus({ budget, forecasts: forecasts ?? [], uses, today, override: override?.cap_override }) : null;
+  const inWeek = (d: string) => (budget ? d >= budget.cycle_start && d <= budget.cycle_end && weekIndexOf(budget.cycle_start, d, budget.weeks) === status?.weekIndex : mondayOf(d) === weekStart);
+  const thisWeek = uses.filter((u) => inWeek(u.date));
+  const spentThisWeek = thisWeek.reduce((s, u) => s + u.amount, 0);
+  const ordersThisWeek = thisWeek.length;
+  const cap = status?.cap ?? 0;
+  const weekIndex = status?.weekIndex ?? null;
   const remaining = Math.max(0, cap - spentThisWeek);
 
   const sellerById = new Map(sellers.map((s) => [s.id, s]));
@@ -203,5 +176,5 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
     plan: plans[i],
   }));
 
-  return { today, weekStart, budget, weekIndex, cap, spentThisWeek, remaining, ordersThisWeek, rows, missingImports };
+  return { today, weekStart, budget, weekIndex, cap, spentThisWeek, remaining, ordersThisWeek, rows, budgetLeft: status?.left ?? null, cash: cash && cash.balances.length > 0 ? cashPosition(cash.accounts, cash.balances, cash.payments) : null, missingImports };
 }
