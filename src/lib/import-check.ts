@@ -30,9 +30,11 @@ export function judgeSkus(hits: SkuHit[], sellerId: string, sample: number): Sku
 }
 
 /** 照合先は、ログイン中の人が所属する会社の商品だけ（RLSで絞られる） */
-export async function checkSkus(skus: string[], sellerId: string): Promise<SkuCheck> {
+export async function checkSkus(skus: string[], sellerId: string, column: "sku" | "asin" = "sku"): Promise<SkuCheck> {
   const sample = sampleSkus(skus);
-  const { data, error } = await supabase().from("products").select("company_id, seller_id").in("sku", sample);
+  const { data, error } = await supabase().from("products").select("company_id, seller_id, sku, asin").in(column, sample);
   if (error) throw new Error(`取込前の確認に失敗しました：${error.message}`);
-  return judgeSkus(data ?? [], sellerId, sample.length);
+  // 同じセラーに同じASINのSKUが複数あっても1件と数える
+  const hits = new Map((data ?? []).map((p) => [`${p.seller_id}|${p[column]}`, { company_id: p.company_id as string, seller_id: p.seller_id as string }]));
+  return judgeSkus([...hits.values()], sellerId, sample.length);
 }

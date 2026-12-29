@@ -32,14 +32,6 @@ function pick(headers: string[], candidates: string[]): string | null {
 
 export class CsvColumnError extends Error {}
 
-function require(headers: string[], candidates: string[], label: string): string {
-  const h = pick(headers, candidates);
-  if (!h) throw new CsvColumnError(`列「${label}」が見つかりません（探した列名：${candidates.join(" / ")}）`);
-  return h;
-}
-
-const ANALYSIS_LABELS = { sessions: "アクセス数", pageViews: "閲覧数", buyBoxPct: "カート獲得率", sales: "売上額" };
-
 /** 全角・半角や空白の違いを無視して列を探す */
 function pickLoose(headers: string[], candidates: string[]): string | null {
   const norm = (x: string) => x.normalize("NFKC").replace(/\s/g, "").toLowerCase();
@@ -50,6 +42,19 @@ function pickLoose(headers: string[], candidates: string[]): string | null {
   return null;
 }
 
+/** エラーに実際の列名も出す（スクリーンショットだけで原因が分かるように） */
+function headerNote(headers: string[]): string {
+  return `このファイルの列名：${headers.slice(0, 40).join(" / ") || "なし"}`;
+}
+
+function require(headers: string[], candidates: string[], label: string): string {
+  const h = pickLoose(headers, candidates);
+  if (!h) throw new CsvColumnError(`列「${label}」が見つかりません（探した列名：${candidates.join(" / ")}）。${headerNote(headers)}`);
+  return h;
+}
+
+const ANALYSIS_LABELS = { sessions: "アクセス数", pageViews: "閲覧数", buyBoxPct: "カート獲得率", sales: "売上額" };
+
 /** "95.5%" → 95.5。読めない値や範囲外は null */
 function toPct(v: string | undefined): number | null {
   const t = (v ?? "").replace(/[%％,\s]/g, "");
@@ -57,10 +62,15 @@ function toPct(v: string | undefined): number | null {
   return t !== "" && Number.isFinite(n) && n >= 0 && n <= 100 ? n : null;
 }
 
-/** 販売数CSV → SKUごとの数字（同じSKUの行は合計）。missing は見つからなかった分析用の列。 */
-export function parseSalesReport(text: string): { bySku: Map<string, Metrics>; missing: string[] } {
+/**
+ * 販売数CSV → 商品ごとの数字（同じ商品の行は合計）。missing は見つからなかった分析用の列。
+ * SKUの列があれば SKU、無ければ子ASINで集計する（by で区別。ASINのときは resolveAsins でSKUに直す）。
+ */
+export function parseSalesReport(text: string): { by: "sku" | "asin"; byKey: Map<string, Metrics>; missing: string[] } {
   const { rows, headers } = parseRows(text);
-  const skuCol = require(headers, SALES_COLUMNS.sku, "SKU");
+  const skuCol = pickLoose(headers, SALES_COLUMNS.sku);
+  const keyCol = skuCol ?? pickLoose(headers, SALES_COLUMNS.childAsin);
+  if (!keyCol) throw new CsvColumnError(`SKUの列も（子）ASINの列も見つかりません。「（子）商品別 詳細ページ 売上・トラフィック」のCSVか確かめてください。${headerNote(headers)}`);
   const unitsCol = require(headers, SALES_COLUMNS.units, "販売数");
   const keys = Object.keys(ANALYSIS_LABELS) as (keyof typeof ANALYSIS_LABELS)[];
   const cols = Object.fromEntries(keys.map((k) => [k, pickLoose(headers, SALES_ANALYSIS_COLUMNS[k])])) as Record<keyof typeof ANALYSIS_LABELS, string | null>;
@@ -70,8 +80,8 @@ export function parseSalesReport(text: string): { bySku: Map<string, Metrics>; m
   };
   const lists = new Map<string, Metrics[]>();
   for (const r of rows) {
-    const sku = (r[skuCol] ?? "").trim();
-    if (!sku) continue;
+    const key = (r[keyCol] ?? "").trim();
+    if (!key) continue;
     const metrics: Metrics = {
       units: Math.max(0, toInt(r[unitsCol]) ?? 0),
       sessions: count(r, cols.sessions),
@@ -79,17 +89,38 @@ export function parseSalesReport(text: string): { bySku: Map<string, Metrics>; m
       sales: count(r, cols.sales),
       buyBoxPct: cols.buyBoxPct ? toPct(r[cols.buyBoxPct]) : null,
     };
-    lists.set(sku, [...(lists.get(sku) ?? []), metrics]);
+    lists.set(key, [...(lists.get(key) ?? []), metrics]);
   }
   return {
-    bySku: new Map([...lists].map(([sku, list]) => [sku, sumMetrics(list)])),
+    by: skuCol ? "sku" : "asin",
+    byKey: new Map([...lists].map(([key, list]) => [key, sumMetrics(list)])),
     missing: keys.filter((k) => !cols[k]).map((k) => ANALYSIS_LABELS[k]),
   };
 }
 
-/** 販売数CSV → SKUごとの販売数（同じSKUの行は合計） */
-export function parseSales(text: string): Map<string, number> {
-  return new Map([...parseSalesReport(text).bySku].map(([sku, m]) => [sku, m.units]));
+export type AsinProblem = { asin: string; units: number; skus: string[] };
+
+/**
+ * ASINごとの数字を、そのセラーの商品マスタを使ってSKUごとに直す。
+ * 商品マスタに無いASIN（skus が空）と、同じASINにSKUが2つ以上あるもの（どのSKUの販売か決められない）は、
+ * 推測で割り振らず problems に返す。
+ */
+export function resolveAsins(byAsin: Map<string, Metrics>, products: { sku: string; asin: string | null }[]): { bySku: Map<string, Metrics>; problems: AsinProblem[] } {
+  const norm = (x: string) => x.normalize("NFKC").trim().toUpperCase();
+  const skus = new Map<string, string[]>();
+  for (const p of products) {
+    if (!p.asin) continue;
+    const a = norm(p.asin);
+    skus.set(a, [...(skus.get(a) ?? []), p.sku]);
+  }
+  const bySku = new Map<string, Metrics>();
+  const problems: AsinProblem[] = [];
+  for (const [asin, m] of byAsin) {
+    const found = skus.get(norm(asin)) ?? [];
+    if (found.length === 1) bySku.set(found[0], m);
+    else problems.push({ asin, units: m.units, skus: found });
+  }
+  return { bySku, problems };
 }
 
 /** FBA在庫CSV → SKUごとの販売可能数と納品中の数 */

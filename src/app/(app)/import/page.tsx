@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { ImportConfirm } from "@/components/ImportConfirm";
-import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSalesReport } from "@/lib/csv";
+import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSalesReport, resolveAsins, type AsinProblem } from "@/lib/csv";
+import { fetchAll } from "@/lib/data";
 import { todayJst } from "@/lib/format";
 import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { addDays } from "@/lib/sales";
@@ -23,10 +24,10 @@ const GUIDE: { title: string; steps: string[]; columns: string }[] = [
     title: "販売数（30日・7日）の落とし方",
     steps: [
       "セラーセントラルの「レポート」→「ビジネスレポート」を開く",
-      "左のメニューで「（子）商品別 詳細ページ 売上・トラフィック」を選ぶ。SKU別の表示を選べるときはSKU別にする",
+      "左のメニューで「（子）商品別 詳細ページ 売上・トラフィック」を選ぶ",
       "期間を30日にして「ダウンロード（.csv）」。続けて7日にして、もう1つ落とす。最終日は2つとも同じにする",
     ],
-    columns: "必要な列：SKU、注文された商品点数。売上分析にはセッション数、ページビュー数、おすすめ出品の獲得率、注文商品の売上額も使う",
+    columns: "必要な列：（子）ASIN（またはSKU）、注文された商品点数。SKUの列がないときは、商品マスタのASINを使ってSKUを探すので、先に「商品」の画面で商品マスタを取り込む。売上分析にはセッション数、ページビュー数、おすすめ出品の獲得率、注文商品の売上額も使う",
   },
   {
     title: "FBA在庫の落とし方",
@@ -50,6 +51,8 @@ type Pending = {
   missing: string[];
   period: { period_start?: string; period_end?: string };
   check: SkuCheck;
+  by: "sku" | "asin";
+  problems: AsinProblem[]; // ASINからSKUを決められず、取り込まない商品
 };
 
 export default function ImportPage() {
@@ -96,12 +99,31 @@ export default function ImportPage() {
       const text = decodeCsv(await file.arrayBuffer());
       let rows: Record<string, unknown>[];
       let missing: string[] = [];
+      let by: "sku" | "asin" = "sku";
+      let problems: AsinProblem[] = [];
+      let check: SkuCheck | null = null;
       if (kind === "inventory") {
         rows = [...parseInventory(text)].map(([sku, v]) => ({ sku, fulfillable: v.fulfillable, inbound: v.inbound }));
       } else {
         const report = parseSalesReport(text);
         missing = report.missing;
-        rows = [...report.bySku].map(([sku, m]) => ({
+        by = report.by;
+        let bySku = report.byKey;
+        if (by === "asin" && report.byKey.size > 0) {
+          const products = await fetchAll<{ sku: string; asin: string | null }>((from, to) =>
+            supabase().from("products").select("sku, asin").eq("seller_id", sellerId).order("sku").order("id").range(from, to),
+          );
+          ({ bySku, problems } = resolveAsins(report.byKey, products));
+          if (bySku.size === 0) {
+            throw new CsvColumnError(
+              products.some((p) => p.asin)
+                ? `このCSVのASINは、「${company.name}・${sellerName(sellerId)}」の商品マスタから1つもSKUを決められませんでした。会社・セラー・ファイルの組み合わせを確かめてください`
+                : `このCSVにはSKUの列がないため、ASINから商品を探します。先に「商品」の画面で、「${sellerName(sellerId)}」の商品マスタ（SKUとASINの列が入ったCSV）を取り込んでください`,
+            );
+          }
+          check = await checkSkus([...report.byKey.keys()], sellerId, "asin");
+        }
+        rows = [...bySku].map(([sku, m]) => ({
           sku,
           units: m.units,
           sessions: m.sessions,
@@ -114,8 +136,8 @@ export default function ImportPage() {
 
       // CSVには日付が無いので、選んだ最終日から期間を決める
       const period = kind === "inventory" ? {} : { period_start: addDays(periodEnd, kind === "sales_30d" ? -29 : -6), period_end: periodEnd };
-      const check = await checkSkus(rows.map((r) => String(r.sku)), sellerId);
-      setPending({ kind, sellerId, fileName: file.name, rows, missing, period, check });
+      check ??= await checkSkus(rows.map((r) => String(r.sku)), sellerId);
+      setPending({ kind, sellerId, fileName: file.name, rows, missing, period, check, by, problems });
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -123,7 +145,7 @@ export default function ImportPage() {
     }
   }
 
-  async function save({ kind, sellerId, fileName, rows, missing, period }: Pending) {
+  async function save({ kind, sellerId, fileName, rows, missing, period, problems }: Pending) {
     setBusy(kind);
     try {
       const sb = supabase();
@@ -143,7 +165,7 @@ export default function ImportPage() {
           throw new Error(e2.message);
         }
       }
-      setMessage({ ok: true, text: `${company.name}・${sellerName(sellerId)} に ${fileName} を取り込みました（${rows.length} SKU）${missing.length ? `。CSVに見つからなかった列：${missing.join("、")}（売上分析では不明になります）` : ""}` });
+      setMessage({ ok: true, text: `${company.name}・${sellerName(sellerId)} に ${fileName} を取り込みました（${rows.length} SKU）${missing.length ? `。CSVに見つからなかった列：${missing.join("、")}（売上分析では不明になります）` : ""}${problems.length ? `。取り込まなかったASIN：${problems.length}件` : ""}` });
       load();
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
@@ -169,6 +191,8 @@ export default function ImportPage() {
             ["件数", `${pending.rows.length} SKU`],
           ]}
           check={pending.check}
+          unit={pending.by === "asin" ? "ASIN" : "SKU"}
+          note={<AsinProblems problems={pending.problems} />}
           busy={busy !== null}
           onOk={() => save(pending)}
           onCancel={() => setPending(null)}
@@ -272,6 +296,28 @@ export default function ImportPage() {
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** ASINからSKUを決められず、取り込まない商品。発注提案では販売数が足りなくなるので、保存の前に見せる。 */
+function AsinProblems({ problems }: { problems: AsinProblem[] }) {
+  if (problems.length === 0) return null;
+  const list = [...problems].sort((a, b) => b.units - a.units);
+  const total = problems.reduce((s, p) => s + p.units, 0);
+  return (
+    <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+      <strong>
+        取り込めない商品が{problems.length}件あります（販売数 計{total}点）
+      </strong>
+      <p className="mt-1 text-xs">このまま取り込むと、発注提案ではこの分の販売数が抜けます。</p>
+      <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-xs">
+        {list.map((p) => (
+          <li key={p.asin}>
+            {p.asin}（{p.units}点）：{p.skus.length ? `同じASINのSKUが${p.skus.length}つあり、決められません（${p.skus.join("、")}）` : "商品マスタにありません"}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

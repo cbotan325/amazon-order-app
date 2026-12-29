@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useCompany } from "@/components/AppShell";
 import type { SkuCheck } from "@/lib/import-check";
 import { supabase } from "@/lib/supabase";
@@ -10,6 +10,8 @@ export function ImportConfirm({
   sellerName,
   details,
   check,
+  unit = "SKU",
+  note,
   busy,
   onOk,
   onCancel,
@@ -17,6 +19,8 @@ export function ImportConfirm({
   sellerName: string;
   details: [string, string][];
   check: SkuCheck;
+  unit?: "SKU" | "ASIN";
+  note?: ReactNode;
   busy: boolean;
   onOk: () => void;
   onCancel: () => void;
@@ -73,19 +77,20 @@ export function ImportConfirm({
           <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
             <strong>ファイルを間違えていませんか？</strong>
             <br />
-            調べた{check.sample} SKUのうち、「{otherName}」の商品と{check.otherCount}件一致しました。「{company.name}・{sellerName}」と一致したのは{check.own}件です。
+            調べた{check.sample} {unit}のうち、「{otherName}」の商品と{check.otherCount}件一致しました。「{company.name}・{sellerName}」と一致したのは{check.own}件です。
           </p>
         )}
         {check.level === "ok" && (
           <p className="text-sm text-emerald-700">
-            調べた{check.sample} SKUのうち{check.own}件が、このセラーの登録済みの商品と一致しました。
+            調べた{check.sample} {unit}のうち{check.own}件が、このセラーの登録済みの商品と一致しました。
           </p>
         )}
         {check.level === "unknown" && (
           <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-            登録済みの商品と一致するSKUがないため、どの会社のファイルかを自動では確かめられません。会社とセラーを目で確かめてください。
+            登録済みの商品と一致する{unit}がないため、どの会社のファイルかを自動では確かめられません。会社とセラーを目で確かめてください。
           </p>
         )}
+        {note}
         <div className="flex justify-end gap-3">
           <button type="button" autoFocus className="btn-ghost" disabled={busy} onClick={onCancel}>
             やめる

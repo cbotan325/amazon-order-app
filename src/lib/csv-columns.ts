@@ -4,6 +4,8 @@
 
 export const SALES_COLUMNS = {
   sku: ["SKU", "sku", "seller-sku", "出品者SKU"],
+  // SKUの列が無いCSV（子商品別）では、子ASINから商品マスタのSKUを探す。親ASINは使わない。
+  childAsin: ["(子)ASIN", "(子) ASIN", "子ASIN", "(Child) ASIN", "Child ASIN"],
   units: ["注文された商品点数", "注文された商品点数 - B2B以外", "Units Ordered", "units-ordered", "注文商品数"],
 };
 
