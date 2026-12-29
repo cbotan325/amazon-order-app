@@ -7,11 +7,11 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import type { Company } from "@/lib/types";
 
-// 会社ごとの色。画面のボタン（青紫）や警告（赤・黄）と紛れない色にする。
+// 会社ごとの色。赤・オレンジは使わない（赤字や警告に見えるため。久留さん指定）。
 const COMPANY_COLORS = [
   { bar: "bg-teal-700", select: "border-teal-700! text-teal-800" },
-  { bar: "bg-orange-700", select: "border-orange-700! text-orange-800" },
-  { bar: "bg-sky-800", select: "border-sky-800! text-sky-900" },
+  { bar: "bg-blue-800", select: "border-blue-800! text-blue-900" },
+  { bar: "bg-slate-700", select: "border-slate-700! text-slate-800" },
 ];
 type CompanyColor = (typeof COMPANY_COLORS)[number];
 
