@@ -162,7 +162,8 @@ export default function PlanningPage() {
                 return (
                   <tr key={r.product.id} className={`border-b border-slate-50 ${r.plan.nearStockout ? "bg-red-50/50" : ""}`}>
                     <td className="td">
-                      <div className="font-medium">{r.product.name || r.product.sku}</div>
+                      {/* 末尾の容量まで読めるよう、切らずに折り返す */}
+                      <div className="w-56 whitespace-normal font-medium">{r.product.name || r.product.sku}</div>
                       <div className="text-xs text-slate-400">{r.product.sku}</div>
                     </td>
                     <td className="td">{r.seller?.name}</td>

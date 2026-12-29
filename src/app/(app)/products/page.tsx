@@ -175,7 +175,7 @@ export default function ProductsPage() {
               {shown.map((p) => (
                 <tr key={p.id} className="border-b border-slate-50">
                   <td className="td">
-                    <div className="font-medium">{p.name || "-"}</div>
+                    <div className="w-56 whitespace-normal font-medium">{p.name || "-"}</div>
                     <div className="text-xs text-slate-400">{p.sku}</div>
                   </td>
                   <td className="td">{sellerName(p.seller_id)}</td>
