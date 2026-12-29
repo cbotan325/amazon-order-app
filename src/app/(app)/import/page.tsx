@@ -36,7 +36,7 @@ const GUIDE: { title: string; steps: string[]; columns: string }[] = [
       "在庫の中の「FBA在庫管理」を選ぶ。無いときは「表示を拡大」を押す",
       "「.csv形式でのダウンロードをリクエスト」を押し、できあがったファイルを保存する",
     ],
-    columns: "必要な列：出品者SKU、Amazon出荷在庫(出荷可)、Amazon納品数の3列（準備中・発送済み・受領中）。英語の列名（sku、afn-…）でも読めます",
+    columns: "必要な列：出品者SKU、afn-onhand-buyable-quantity（出荷可＋倉庫間を移動中。無いときはAmazon出荷在庫(出荷可)）、Amazon納品数の3列（準備中・発送済み・受領中）。英語の列名（sku、afn-…）でも読めます",
   },
 ];
 

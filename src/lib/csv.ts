@@ -127,7 +127,7 @@ export function resolveAsins(byAsin: Map<string, Metrics>, products: { sku: stri
 export function parseInventory(text: string): Map<string, { fulfillable: number; inbound: number }> {
   const { rows, headers } = parseRows(text);
   const skuCol = require(headers, INVENTORY_COLUMNS.sku, "SKU");
-  const fulCol = require(headers, INVENTORY_COLUMNS.fulfillable, "販売可能数");
+  const fulCol = pickLoose(headers, INVENTORY_COLUMNS.buyable) ?? require(headers, INVENTORY_COLUMNS.fulfillable, "販売可能数");
   const inboundCols = [
     require(headers, INVENTORY_COLUMNS.inboundWorking, "納品中（準備中）"),
     require(headers, INVENTORY_COLUMNS.inboundShipped, "納品中（発送済み）"),

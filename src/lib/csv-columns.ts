@@ -26,6 +26,8 @@ export const SALES_ANALYSIS_COLUMNS = {
 
 export const INVENTORY_COLUMNS = {
   sku: ["sku", "SKU", "seller-sku", "出品者SKU"],
+  // 出荷可＋倉庫間を移動中（今売れる在庫）。無いレポートでは fulfillable（出荷可だけ）を使う
+  buyable: ["afn-onhand-buyable-quantity"],
   fulfillable: ["afn-fulfillable-quantity", "Amazon出荷在庫(出荷可)", "販売可能", "販売可能数", "Available"],
   // 納品中は3列の合計。1つでも欠けると在庫を少なく見て発注しすぎるため、すべて必須にする
   inboundWorking: ["afn-inbound-working-quantity", "Amazon納品数(準備中)", "納品手続き中"],
