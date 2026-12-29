@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
+import { ImportConfirm } from "@/components/ImportConfirm";
 import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSalesReport } from "@/lib/csv";
 import { todayJst } from "@/lib/format";
+import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { addDays } from "@/lib/sales";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
@@ -39,6 +41,17 @@ const GUIDE: { title: string; steps: string[]; columns: string }[] = [
 
 type BatchRow = { id: string; seller_id: string; kind: string; file_name: string; row_count: number; imported_at: string; period_start: string | null; period_end: string | null };
 
+// ファイルを読んだあと、確認画面で決めるまで持っておく中身
+type Pending = {
+  kind: Kind;
+  sellerId: string;
+  fileName: string;
+  rows: Record<string, unknown>[];
+  missing: string[];
+  period: { period_start?: string; period_end?: string };
+  check: SkuCheck;
+};
+
 export default function ImportPage() {
   const { company } = useCompany();
   const [sellers, setSellers] = useState<Seller[]>([]);
@@ -46,6 +59,7 @@ export default function ImportPage() {
   const [periodEnd, setPeriodEnd] = useState(() => addDays(todayJst(), -1));
   const [history, setHistory] = useState<BatchRow[]>([]);
   const [busy, setBusy] = useState<Kind | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function load() {
@@ -65,6 +79,7 @@ export default function ImportPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company.id]);
 
+  // ファイルを読んで確認画面を出す（ここではDBに書かない）
   async function onFile(kind: Kind, file: File | undefined) {
     if (!file || !sellerId) return;
     setMessage(null);
@@ -79,7 +94,6 @@ export default function ImportPage() {
     setBusy(kind);
     try {
       const text = decodeCsv(await file.arrayBuffer());
-      const sb = supabase();
       let rows: Record<string, unknown>[];
       let missing: string[] = [];
       if (kind === "inventory") {
@@ -100,9 +114,22 @@ export default function ImportPage() {
 
       // CSVには日付が無いので、選んだ最終日から期間を決める
       const period = kind === "inventory" ? {} : { period_start: addDays(periodEnd, kind === "sales_30d" ? -29 : -6), period_end: periodEnd };
+      const check = await checkSkus(rows.map((r) => String(r.sku)), sellerId);
+      setPending({ kind, sellerId, fileName: file.name, rows, missing, period, check });
+    } catch (e) {
+      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function save({ kind, sellerId, fileName, rows, missing, period }: Pending) {
+    setBusy(kind);
+    try {
+      const sb = supabase();
       const { data: batch, error } = await sb
         .from("import_batches")
-        .insert({ company_id: company.id, seller_id: sellerId, kind, file_name: file.name, row_count: rows.length, ...period })
+        .insert({ company_id: company.id, seller_id: sellerId, kind, file_name: fileName, row_count: rows.length, ...period })
         .select("id")
         .single();
       if (error || !batch) throw new Error(error?.message ?? "取込記録を作れませんでした");
@@ -116,12 +143,13 @@ export default function ImportPage() {
           throw new Error(e2.message);
         }
       }
-      setMessage({ ok: true, text: `${file.name} を取り込みました（${rows.length} SKU）${missing.length ? `。CSVに見つからなかった列：${missing.join("、")}（売上分析では不明になります）` : ""}` });
+      setMessage({ ok: true, text: `${company.name}・${sellerName(sellerId)} に ${fileName} を取り込みました（${rows.length} SKU）${missing.length ? `。CSVに見つからなかった列：${missing.join("、")}（売上分析では不明になります）` : ""}` });
       load();
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(null);
+      setPending(null);
     }
   }
 
@@ -131,6 +159,21 @@ export default function ImportPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold">CSV取込（週1回）</h1>
+      {pending && (
+        <ImportConfirm
+          sellerName={sellerName(pending.sellerId)}
+          details={[
+            ["種類", kindName(pending.kind)],
+            ["ファイル", pending.fileName],
+            ...(pending.period.period_end ? [["期間", `${pending.period.period_start}〜${pending.period.period_end}`] as [string, string]] : []),
+            ["件数", `${pending.rows.length} SKU`],
+          ]}
+          check={pending.check}
+          busy={busy !== null}
+          onOk={() => save(pending)}
+          onCancel={() => setPending(null)}
+        />
+      )}
       {sellers.length === 0 ? (
         <p className="card text-sm text-slate-600">先に「仕入れ先・セラー」でセラーを登録してください。</p>
       ) : (
@@ -159,7 +202,7 @@ export default function ImportPage() {
                 <div className="font-medium">{k.label}</div>
                 <div className="mt-1 text-xs text-slate-700">{k.report}</div>
                 <div className="mt-1 text-xs text-slate-500">{k.hint}</div>
-                <div className="mt-3 text-xs text-indigo-700">{busy === k.kind ? "取込中…" : "ファイルを選ぶ"}</div>
+                <div className="mt-3 text-xs text-indigo-700">{busy === k.kind ? "読込中…" : "ファイルを選ぶ"}</div>
                 <input
                   type="file"
                   accept=".csv,.txt,.tsv"

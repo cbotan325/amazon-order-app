@@ -7,7 +7,15 @@ import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import type { Company } from "@/lib/types";
 
-type Ctx = { company: Company; companies: Company[]; userId: string };
+// 会社ごとの色。画面のボタン（青紫）や警告（赤・黄）と紛れない色にする。
+const COMPANY_COLORS = [
+  { bar: "bg-teal-700", select: "border-teal-700! text-teal-800" },
+  { bar: "bg-orange-700", select: "border-orange-700! text-orange-800" },
+  { bar: "bg-sky-800", select: "border-sky-800! text-sky-900" },
+];
+type CompanyColor = (typeof COMPANY_COLORS)[number];
+
+type Ctx = { company: Company; companies: Company[]; color: CompanyColor; userId: string };
 const CompanyContext = createContext<Ctx | null>(null);
 
 export function useCompany(): Ctx {
@@ -74,14 +82,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
   const company = companies.find((c) => c.id === companyId) ?? companies[0];
+  // 会社名を変えても色が入れ替わらないよう、IDの順で決める
+  const color = COMPANY_COLORS[companies.map((c) => c.id).sort().indexOf(company.id) % COMPANY_COLORS.length];
 
   return (
-    <CompanyContext value={{ company, companies, userId: session.user.id }}>
+    <CompanyContext value={{ company, companies, color, userId: session.user.id }}>
       <div className="flex min-h-screen">
         <aside className="w-52 shrink-0 border-r border-slate-100 bg-white px-4 py-6">
           <div className="mb-6 px-2 text-lg font-bold text-indigo-700">発注アシスト</div>
           <select
-            className="input mb-6 w-full"
+            aria-label="操作する会社"
+            className={`input mb-6 w-full border-2! px-1! text-[13px]! font-bold ${color.select}`}
             value={company.id}
             onChange={(e) => {
               localStorage.setItem(STORAGE_KEY, e.target.value);
@@ -111,9 +122,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             ログアウト
           </button>
         </aside>
-        <main key={company.id} className="min-w-0 flex-1 p-8">
-          {children}
-        </main>
+        <div className="min-w-0 flex-1">
+          <div className={`sticky top-0 z-10 flex flex-wrap items-baseline gap-x-3 px-8 py-3 text-white ${color.bar}`}>
+            <span className="text-xs">操作中の会社</span>
+            <span className="text-lg font-bold">{company.name}</span>
+          </div>
+          <main key={company.id} className="p-8">
+            {children}
+          </main>
+        </div>
       </div>
     </CompanyContext>
   );

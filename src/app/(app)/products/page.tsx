@@ -2,15 +2,19 @@
 
 import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
+import { ImportConfirm } from "@/components/ImportConfirm";
 import { MAX_CSV_BYTES, decodeCsv, parseProducts } from "@/lib/csv";
 import { fetchAll } from "@/lib/data";
 import { yen } from "@/lib/format";
+import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { supabase } from "@/lib/supabase";
 import type { Product, Seller, Supplier } from "@/lib/types";
 
 const EDITABLE = ["unit_cost", "case_qty", "min_order_qty", "target_days"] as const;
 type EditableKey = (typeof EDITABLE)[number];
 const LABEL: Record<EditableKey, string> = { unit_cost: "原価(税込)", case_qty: "入数", min_order_qty: "最低ロット", target_days: "目標日数" };
+
+type Pending = { sellerId: string; fileName: string; rows: ReturnType<typeof parseProducts>; check: SkuCheck };
 
 export default function ProductsPage() {
   const { company } = useCompany();
@@ -20,6 +24,7 @@ export default function ProductsPage() {
   const [sellerId, setSellerId] = useState("");
   const [q, setQ] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function load() {
@@ -52,7 +57,8 @@ export default function ProductsPage() {
     }
   }
 
-  async function importCsv(file: File | undefined) {
+  // ファイルを読んで確認画面を出す（ここではDBに書かない）
+  async function readCsv(file: File | undefined) {
     if (!file || !sellerId) return;
     if (file.size > MAX_CSV_BYTES) {
       setMessage({ ok: false, text: "ファイルが大きすぎます（5MBまで）" });
@@ -62,6 +68,18 @@ export default function ProductsPage() {
     setMessage(null);
     try {
       const rows = parseProducts(decodeCsv(await file.arrayBuffer()));
+      const check = await checkSkus(rows.map((r) => r.sku), sellerId);
+      setPending({ sellerId, fileName: file.name, rows, check });
+    } catch (e) {
+      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save({ sellerId, fileName, rows }: Pending) {
+    setBusy(true);
+    try {
       const sb = supabase();
       // 仕入れ先は名前で照合し、無ければ作る（リードタイムは既定値。あとで設定画面で直す）
       const supplierIds = new Map(suppliers.map((s) => [s.name, s.id]));
@@ -88,13 +106,14 @@ export default function ProductsPage() {
         const { error } = await sb.from("products").upsert(payload.slice(i, i + 500), { onConflict: "seller_id,sku" });
         if (error) throw new Error(error.message);
       }
-      await sb.from("import_batches").insert({ company_id: company.id, seller_id: sellerId, kind: "products", file_name: file.name, row_count: rows.length });
-      setMessage({ ok: true, text: `${rows.length} 商品を取り込みました${newNames.length ? `（新しい仕入れ先：${newNames.join("、")}。リードタイムを設定してください）` : ""}` });
+      await sb.from("import_batches").insert({ company_id: company.id, seller_id: sellerId, kind: "products", file_name: fileName, row_count: rows.length });
+      setMessage({ ok: true, text: `${company.name}・${sellerName(sellerId)} に ${rows.length} 商品を取り込みました${newNames.length ? `（新しい仕入れ先：${newNames.join("、")}。リードタイムを設定してください）` : ""}` });
       load();
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
+      setPending(null);
     }
   }
 
@@ -104,6 +123,20 @@ export default function ProductsPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold">商品</h1>
+      {pending && (
+        <ImportConfirm
+          sellerName={sellerName(pending.sellerId)}
+          details={[
+            ["種類", "商品マスタ（同じSKUは上書き）"],
+            ["ファイル", pending.fileName],
+            ["件数", `${pending.rows.length} 商品`],
+          ]}
+          check={pending.check}
+          busy={busy}
+          onOk={() => save(pending)}
+          onCancel={() => setPending(null)}
+        />
+      )}
       <div className="card flex flex-wrap items-center gap-3 text-sm">
         <span>商品マスタCSVの取込先セラー</span>
         <select className="input" value={sellerId} onChange={(e) => setSellerId(e.target.value)}>
@@ -115,7 +148,7 @@ export default function ProductsPage() {
         </select>
         <label className={`btn ${busy || !sellerId ? "pointer-events-none opacity-50" : "cursor-pointer"}`}>
           {busy ? "取込中…" : "CSVを選ぶ"}
-          <input type="file" accept=".csv" className="hidden" onChange={(e) => { importCsv(e.target.files?.[0]); e.target.value = ""; }} />
+          <input type="file" accept=".csv" className="hidden" onChange={(e) => { readCsv(e.target.files?.[0]); e.target.value = ""; }} />
         </label>
         <span className="text-xs text-slate-500">列：SKU, ASIN, 商品名, 仕入れ先, 原価(税込), 入数, 最低ロット, 目標日数（同じSKUは上書き）</span>
         {message && <p className={`w-full ${message.ok ? "text-emerald-700" : "text-red-600"}`}>{message.text}</p>}
