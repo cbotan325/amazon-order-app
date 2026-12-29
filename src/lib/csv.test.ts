@@ -20,8 +20,17 @@ describe("CSV", () => {
     expect(missing).toEqual(["アクセス数", "閲覧数", "カート獲得率", "売上額"]);
   });
   it("FBA在庫：タブ区切り、納品中は複数列の合計", () => {
-    const t = "sku\tafn-fulfillable-quantity\tafn-inbound-shipped-quantity\tafn-inbound-receiving-quantity\nA\t10\t5\t2\n";
+    const t = "sku\tafn-fulfillable-quantity\tafn-inbound-working-quantity\tafn-inbound-shipped-quantity\tafn-inbound-receiving-quantity\nA\t10\t0\t5\t2\n";
     expect(parseInventory(t).get("A")).toEqual({ fulfillable: 10, inbound: 7 });
+  });
+
+  it("日本語の列名のFBA在庫レポートを読む", () => {
+    const h = "出品者SKU,FNSKU,ASIN,商品名,コンディション,価格,出品者出荷在庫,出品者出荷在庫(出荷可),Amazon出荷在庫,Amazon出荷在庫(配送センター内),Amazon出荷在庫(出荷可),Amazon出荷在庫(販売不可),Amazon出荷在庫(引当済み),Amazon出荷在庫(合計),容積,Amazon納品数(準備中),Amazon納品数(発送済み),Amazon納品数(受領中),afn-researching-qty,afn-reserved-future-supply,afn-future-supply-buyable,afn-fc-transfer-quantity,afn-onhand-buyable-quantity,ストア";
+    const t = `${h}\nA,X1,B0,品,新品,1000,No,,Yes,20,12,1,7,29,1,2,4,3,0,0,0,5,0,店\n`;
+    expect(parseInventory(t).get("A")).toEqual({ fulfillable: 12, inbound: 9 });
+  });
+  it("納品中の列が欠けたFBA在庫レポートは止める", () => {
+    expect(() => parseInventory("sku,afn-fulfillable-quantity\nA,10")).toThrow(/納品中/);
   });
   it("列が無ければ分かるエラー", () => {
     expect(() => parseSalesReport("x,y\n1,2")).toThrow(CsvColumnError);

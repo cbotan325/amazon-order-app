@@ -26,16 +26,11 @@ export const SALES_ANALYSIS_COLUMNS = {
 
 export const INVENTORY_COLUMNS = {
   sku: ["sku", "SKU", "seller-sku", "出品者SKU"],
-  fulfillable: ["afn-fulfillable-quantity", "販売可能", "販売可能数", "Available"],
-  // 納品中は複数列の合計
-  inbound: [
-    "afn-inbound-working-quantity",
-    "afn-inbound-shipped-quantity",
-    "afn-inbound-receiving-quantity",
-    "納品手続き中",
-    "輸送中",
-    "受領中",
-  ],
+  fulfillable: ["afn-fulfillable-quantity", "Amazon出荷在庫(出荷可)", "販売可能", "販売可能数", "Available"],
+  // 納品中は3列の合計。1つでも欠けると在庫を少なく見て発注しすぎるため、すべて必須にする
+  inboundWorking: ["afn-inbound-working-quantity", "Amazon納品数(準備中)", "納品手続き中"],
+  inboundShipped: ["afn-inbound-shipped-quantity", "Amazon納品数(発送済み)", "輸送中"],
+  inboundReceiving: ["afn-inbound-receiving-quantity", "Amazon納品数(受領中)", "受領中"],
 };
 
 export const PRODUCT_COLUMNS = {

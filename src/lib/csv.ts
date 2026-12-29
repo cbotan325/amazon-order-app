@@ -128,7 +128,11 @@ export function parseInventory(text: string): Map<string, { fulfillable: number;
   const { rows, headers } = parseRows(text);
   const skuCol = require(headers, INVENTORY_COLUMNS.sku, "SKU");
   const fulCol = require(headers, INVENTORY_COLUMNS.fulfillable, "販売可能数");
-  const inboundCols = INVENTORY_COLUMNS.inbound.filter((c) => headers.includes(c));
+  const inboundCols = [
+    require(headers, INVENTORY_COLUMNS.inboundWorking, "納品中（準備中）"),
+    require(headers, INVENTORY_COLUMNS.inboundShipped, "納品中（発送済み）"),
+    require(headers, INVENTORY_COLUMNS.inboundReceiving, "納品中（受領中）"),
+  ];
   const out = new Map<string, { fulfillable: number; inbound: number }>();
   for (const r of rows) {
     const sku = (r[skuCol] ?? "").trim();
