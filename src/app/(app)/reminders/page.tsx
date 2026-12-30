@@ -152,7 +152,7 @@ function PushSettings() {
   return (
     <div className="card space-y-3">
       <h2 className="text-sm font-medium text-slate-500">スマホへの通知</h2>
-      <p className="text-sm text-slate-600">毎日朝7時に、残っている作業と売上の報告を1通で送ります。平日は、18時以降の作業にチェックが無いときだけ、夜7時にもう1通送ります。どちらも本番のアプリだけで動きます。</p>
+      <p className="text-sm text-slate-600">毎日朝7時に、残っている作業と売上の報告を1通で送ります。平日は、18時以降の作業にチェックが無いときだけ、夜8時にもう1通送ります。どちらも本番のアプリだけで動きます。</p>
       {!publicKey ? (
         <KeySetup />
       ) : state === null ? (
