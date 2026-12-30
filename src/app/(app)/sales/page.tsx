@@ -131,7 +131,7 @@ export default function SalesPage() {
     const start = addDays(comparison.previous.at(-1)!.period_end, -6);
     const header = [
       "SKU", "商品名", "前の期間", "今回の期間", "売上(前)", "売上(今回)", "増減額",
-      "アクセス数の影響", "カートの影響", "カート取得時の購入率の影響（カートの影響が空欄なら、カートの分も含む）", "平均単価の影響",
+      "アクセス数の影響", "カート獲得率の影響", "カート取得時の購入率の影響（カート獲得率の影響が空欄なら、カート獲得率の分も含む）", "平均単価の影響",
       "アクセス数(前)", "アクセス数(今回)", "販売数(前)", "販売数(今回)", "購入率%(前)", "購入率%(今回)", "カート取得時の購入率%(前)", "カート取得時の購入率%(今回)",
       "平均単価(前)", "平均単価(今回)", "カート獲得率%(前)", "カート獲得率%(今回)", "目印", "期間中に自社で変えたこと", "過去の理由と判定",
     ];
@@ -258,7 +258,7 @@ export default function SalesPage() {
                     <th className="th text-right!">売上（前 → 今回）</th>
                     <th className="th text-right!">増減額</th>
                     <th className="th text-right!">アクセス数の影響</th>
-                    <th className="th text-right!">カートの影響</th>
+                    <th className="th text-right!">カート獲得率の影響</th>
                     <th className="th text-right!">購入率の影響※</th>
                     <th className="th text-right!">単価の影響</th>
                     <th className="th text-right!">カート獲得率</th>
@@ -335,7 +335,7 @@ export default function SalesPage() {
             <p className="mt-3 text-xs text-slate-500">
               4つの影響の合計は増減額と一致します。どちらかの期間の売上やアクセスが0の商品は、内訳を「-」にしています。
               <br />
-              ※購入率は「カートを取れたときの購入率」です。カートの影響だけが「-」の商品は、カート獲得率が0か不明のため、購入率の影響にカートの分も含みます。
+              ※購入率は「カートを取れたときの購入率」です。カート獲得率の影響だけが「-」の商品は、カート獲得率が0か不明のため、購入率の影響にカート獲得率の分も含みます。
             </p>
           </div>
         </>
