@@ -42,7 +42,7 @@ export async function notifyAll(kind: NotifyKind): Promise<{ users: number; sent
       const members = await sb.from("company_members").select("company_id").eq("user_id", userId).then(must<{ company_id: string }[]>);
       const companyIds = members.map((m) => m.company_id);
       // 朝7時の作業は「これから」として伝えたいので、時刻は直前とみなす
-      const { todos, sellers } = await loadReminders(sb, companyIds, today, kind === "morning" ? "06:59" : "19:00");
+      const { todos, sellers } = await loadReminders(sb, companyIds, today, kind === "morning" ? "06:59" : "20:00");
       const since = last[0]?.created_at ?? new Date(Date.now() - 7 * 86400000).toISOString();
       const message = kind === "morning" ? morningMessage(todos, await loadReports(sb, sellers, since)) : eveningMessage(todos, today);
       if (!message) status = "skipped";

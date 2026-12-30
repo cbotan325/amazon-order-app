@@ -76,6 +76,6 @@ describe("通知の文面", () => {
     expect(eveningMessage(done, "2026-12-30")).toBeNull();
   });
   it("夜：今日の夜の作業だけ", () => {
-    expect(eveningMessage(manualTodos(sellers, [evening, morning], [], "2026-12-30", "19:00"), "2026-12-30")!.body).toBe("今日 20:00 ポイントを10%にする（店1）");
+    expect(eveningMessage(manualTodos(sellers, [evening, morning], [], "2026-12-30", "20:00"), "2026-12-30")!.body).toBe("今日 20:00 ポイントを10%にする（店1）");
   });
 });
