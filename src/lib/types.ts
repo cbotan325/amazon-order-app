@@ -1,3 +1,5 @@
+import type { OrderMethod } from "./order-sheet";
+
 export type Company = { id: string; name: string };
 export type Seller = { id: string; company_id: string; name: string };
 export type Supplier = {
@@ -7,6 +9,10 @@ export type Supplier = {
   lead_time_days: number;
   fba_receive_days: number;
   payment_method?: PaymentMethod; // 予算・資金確認のSQLを流すまでは無い
+  // 発注作業のSQLを流すまでは無い
+  order_method?: OrderMethod;
+  order_email?: string | null;
+  order_contact?: string | null;
 };
 /** カード・前払い・買掛 */
 export type PaymentMethod = "card" | "prepaid" | "credit";
@@ -23,6 +29,9 @@ export type Product = {
   min_order_qty: number;
   target_days: number;
   active: boolean;
+  // 発注作業のSQLを流すまでは無い
+  supplier_item_code?: string | null;
+  supplier_pack_qty?: number;
 };
 export type Budget = {
   id: string;

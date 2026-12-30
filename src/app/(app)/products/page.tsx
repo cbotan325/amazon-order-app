@@ -123,6 +123,8 @@ export default function ProductsPage() {
   }
 
   const sellerName = (id: string) => sellers.find((s) => s.id === id)?.name ?? "-";
+  // 発注作業のSQLを流すまでは列が無いので、列ごと出さない
+  const hasOrderCols = products.length > 0 && products[0].supplier_pack_qty !== undefined;
   const shown = products.filter((p) => !q || p.sku.includes(q) || p.name.includes(q));
 
   return (
@@ -173,6 +175,16 @@ export default function ProductsPage() {
                     {LABEL[k]}
                   </th>
                 ))}
+                {hasOrderCols && (
+                  <>
+                    <th className="th">仕入れ先コード</th>
+                    <th className="th text-right" title="2個セットなら2。カート用CSVと発注書の個数に掛けます">
+                      Amazon1個＝
+                      <br />
+                      仕入れ先で何個
+                    </th>
+                  </>
+                )}
                 <th className="th">有効</th>
               </tr>
             </thead>
@@ -199,6 +211,16 @@ export default function ProductsPage() {
                       <NumberCell value={p[k]} min={k === "unit_cost" ? 0 : 1} format={k === "unit_cost" ? yen : undefined} onSave={(v) => update(p.id, { [k]: v })} />
                     </td>
                   ))}
+                  {hasOrderCols && (
+                    <>
+                      <td className="td">
+                        <TextCell value={p.supplier_item_code ?? ""} onSave={(v) => update(p.id, { supplier_item_code: v || null })} />
+                      </td>
+                      <td className="td text-right">
+                        <NumberCell value={p.supplier_pack_qty ?? 1} min={1} onSave={(v) => update(p.id, { supplier_pack_qty: v })} />
+                      </td>
+                    </>
+                  )}
                   <td className="td">
                     <input type="checkbox" checked={p.active} onChange={(e) => update(p.id, { active: e.target.checked })} />
                   </td>
@@ -209,6 +231,36 @@ export default function ProductsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** フォーカスを外したときだけ保存する文字のセル（商品コード用。前後の空白は消す） */
+function TextCell({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft === null) {
+    return (
+      <button className={`rounded px-2 py-1 font-mono text-xs hover:bg-slate-50 ${value ? "" : "text-slate-300"}`} onClick={() => setDraft(value)}>
+        {value || "未設定"}
+      </button>
+    );
+  }
+  return (
+    <input
+      autoFocus
+      className="input w-40 font-mono text-xs"
+      maxLength={40}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        const v = draft.trim();
+        if (v !== value) onSave(v);
+        setDraft(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        if (e.key === "Escape") setDraft(null);
+      }}
+    />
   );
 }
 

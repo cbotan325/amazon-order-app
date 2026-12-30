@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { MethodSelect } from "@/components/fields";
+import { OrderSheetPanel, type SheetSupplier } from "@/components/OrderSheetPanel";
 import { yen } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
 import type { PaymentMethod } from "@/lib/types";
@@ -14,8 +15,8 @@ type Order = {
   confirmed_at: string | null;
   received_at: string | null;
   payment_method?: PaymentMethod; // 予算・資金確認のSQLを流すまでは無い
-  suppliers: { name: string } | null;
-  purchase_order_items: { id: string; qty: number; amount: number; products: { sku: string; name: string } | null }[];
+  suppliers: SheetSupplier | null;
+  purchase_order_items: { id: string; qty: number; amount: number; products: { sku: string; name: string; supplier_item_code?: string | null; supplier_pack_qty?: number } | null }[];
 };
 
 export default function OrdersPage() {
@@ -28,7 +29,7 @@ export default function OrdersPage() {
   async function load() {
     const { data, error } = await supabase()
       .from("purchase_orders")
-      .select("*, suppliers(name), purchase_order_items(id, qty, amount, products(sku, name))")
+      .select("*, suppliers(*), purchase_order_items(id, qty, amount, products(*))")
       .eq("company_id", company.id)
       .order("confirmed_at", { ascending: false })
       .limit(50);
@@ -65,6 +66,7 @@ export default function OrdersPage() {
     <div className="space-y-6">
       <h1 className="text-xl font-bold">発注・入荷</h1>
       <p className="text-xs text-slate-500">「発注済み」の数量は在庫に足して計算されます。届いて梱包したら「入荷済みにする」を押してください（入荷後にFBA在庫CSVを取り込むまでは、引き続き在庫として数えます）。</p>
+      <p className="text-xs text-slate-500">行を押すと明細が開き、仕入れ先に合わせてカート用CSV・品番の一覧・発注書を出せます。</p>
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="card overflow-x-auto">
         <table className="min-w-full">
@@ -133,6 +135,20 @@ export default function OrdersPage() {
                             </li>
                           ))}
                         </ul>
+                        <div className="mt-4 border-t border-slate-200 pt-4">
+                          <OrderSheetPanel
+                            orderId={o.id}
+                            supplier={o.suppliers}
+                            date={jstDay(o.confirmed_at)}
+                            items={o.purchase_order_items.map((i) => ({
+                              sku: i.products?.sku ?? "",
+                              name: i.products?.name ?? "",
+                              qty: i.qty,
+                              code: i.products?.supplier_item_code ?? null,
+                              packQty: i.products?.supplier_pack_qty ?? 1,
+                            }))}
+                          />
+                        </div>
                       </td>
                     </tr>
                   )}
@@ -151,4 +167,10 @@ export default function OrdersPage() {
       </div>
     </div>
   );
+}
+
+/** 確定日（日本時間の YYYY-MM-DD） */
+function jstDay(iso: string | null): string {
+  const t = iso ? Date.parse(iso) : Date.now();
+  return new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 }

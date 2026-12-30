@@ -31,3 +31,10 @@ body {
 .td {
   @apply whitespace-nowrap px-3 py-2 text-sm;
 }
+
+/* 発注書の印刷：左のメニューは印刷しない（上の会社名の帯は、どの会社の発注か分かるよう残す） */
+@media print {
+  aside {
+    display: none !important;
+  }
+}
