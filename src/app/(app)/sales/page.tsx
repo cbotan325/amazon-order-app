@@ -7,6 +7,7 @@ import { addDays, averagePrice, conversion, pickComparison, sumMetrics, toCsv, t
 import { loadComparison, loadPeriods, loadRecords, type SalesEvent, type SalesReason, type SalesRow } from "@/lib/sales-data";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
+import { mainSellerFirst } from "@/lib/sellers";
 
 const TONE: Record<Flag["tone"], string> = {
   red: "bg-red-50 text-red-700",
@@ -59,8 +60,9 @@ export default function SalesPage() {
       .then(({ data, error: e }) => {
         if (!alive) return;
         if (e) setError(e.message);
-        setSellers(data ?? []);
-        setSellerId(data?.[0]?.id ?? "");
+        const list = mainSellerFirst<Seller>(data ?? []);
+        setSellers(list);
+        setSellerId(list[0]?.id ?? "");
       });
     return () => {
       alive = false;

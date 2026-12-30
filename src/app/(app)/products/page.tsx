@@ -9,6 +9,7 @@ import { yen } from "@/lib/format";
 import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { supabase } from "@/lib/supabase";
 import type { Product, Seller, Supplier } from "@/lib/types";
+import { mainSellerFirst } from "@/lib/sellers";
 
 const EDITABLE = ["unit_cost", "case_qty", "min_order_qty", "target_days"] as const;
 type EditableKey = (typeof EDITABLE)[number];
@@ -35,8 +36,9 @@ export default function ProductsPage() {
       sb.from("suppliers").select("*").eq("company_id", company.id).order("name"),
     ]);
     setProducts(p);
-    setSellers(s.data ?? []);
-    setSellerId((cur) => cur || s.data?.[0]?.id || "");
+    const list = mainSellerFirst<Seller>(s.data ?? []);
+    setSellers(list);
+    setSellerId((cur) => cur || list[0]?.id || "");
     setSuppliers(sup.data ?? []);
   }
 
