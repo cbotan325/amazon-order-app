@@ -154,9 +154,30 @@ export type ProductRow = {
   caseQty: number;
   minOrderQty: number;
   targetDays: number;
+  /** undefined はCSVに列が無い（登録済みの値を変えない）。列があって空欄なら null */
+  supplierItemCode?: string | null;
+  /** Amazonの1個＝仕入れ先で何個か。undefined はCSVに列が無い。空欄は1 */
+  supplierPackQty?: number;
 };
 
-/** 商品マスタCSV（列：SKU, ASIN, 商品名, 仕入れ先, 原価(税込), 入数, 最低ロット, 目標日数） */
+/** 仕入れ先の商品コード。先頭の0を残すため文字のまま扱う。Excelで桁が壊れたもの（4.54E+12）は止める */
+function toItemCode(v: string, sku: string): string | null {
+  const t = v.normalize("NFKC").trim();
+  if (/^\d+(\.\d+)?e\+\d+$/i.test(t)) {
+    throw new CsvColumnError(`SKU「${sku}」の仕入れ先コード「${t}」は、表計算ソフトで桁が壊れています。セルの表示形式を「文字列」にして入れ直してください。`);
+  }
+  return t || null;
+}
+
+/** 発注の個数に直接効くため、読めない値は1とみなさず止める */
+function toPackQty(v: string, sku: string): number {
+  const t = v.normalize("NFKC").replace(/[,\s]/g, "");
+  if (!t) return 1;
+  if (!/^[1-9]\d{0,3}$/.test(t)) throw new CsvColumnError(`SKU「${sku}」の仕入れ先の入数「${v}」が正しくありません（1〜9999の整数）。`);
+  return Number(t);
+}
+
+/** 商品マスタCSV（列：SKU, ASIN, 商品名, 仕入れ先, 原価(税込), 入数, 最低ロット, 目標日数。任意：仕入れ先コード, 仕入れ先の入数） */
 export function parseProducts(text: string): ProductRow[] {
   const { rows, headers } = parseRows(text);
   const c = {
@@ -168,6 +189,8 @@ export function parseProducts(text: string): ProductRow[] {
     caseQty: pick(headers, PRODUCT_COLUMNS.caseQty),
     minOrderQty: pick(headers, PRODUCT_COLUMNS.minOrderQty),
     targetDays: pick(headers, PRODUCT_COLUMNS.targetDays),
+    itemCode: pickLoose(headers, PRODUCT_COLUMNS.supplierItemCode),
+    packQty: pickLoose(headers, PRODUCT_COLUMNS.supplierPackQty),
   };
   const out: ProductRow[] = [];
   for (const r of rows) {
@@ -183,6 +206,8 @@ export function parseProducts(text: string): ProductRow[] {
       caseQty: Math.max(1, toInt(get(c.caseQty)) ?? 1),
       minOrderQty: Math.max(1, toInt(get(c.minOrderQty)) ?? 1),
       targetDays: Math.min(180, Math.max(1, toInt(get(c.targetDays)) ?? 30)),
+      ...(c.itemCode && { supplierItemCode: toItemCode(get(c.itemCode), sku) }),
+      ...(c.packQty && { supplierPackQty: toPackQty(get(c.packQty), sku) }),
     });
   }
   return out;

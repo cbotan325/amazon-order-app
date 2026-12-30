@@ -102,6 +102,9 @@ export default function ProductsPage() {
         case_qty: r.caseQty,
         min_order_qty: r.minOrderQty,
         target_days: r.targetDays,
+        // CSVに列があるときだけ書く（無いCSVで、登録済みの値を消さない）
+        ...(r.supplierItemCode !== undefined && { supplier_item_code: r.supplierItemCode }),
+        ...(r.supplierPackQty !== undefined && { supplier_pack_qty: r.supplierPackQty }),
         updated_at: new Date().toISOString(),
       }));
       for (let i = 0; i < payload.length; i += 500) {
@@ -152,7 +155,7 @@ export default function ProductsPage() {
           {busy ? "取込中…" : "CSVを選ぶ"}
           <input type="file" accept=".csv" className="hidden" onChange={(e) => { readCsv(e.target.files?.[0]); e.target.value = ""; }} />
         </label>
-        <span className="text-xs text-slate-500">列：SKU, ASIN, 商品名, 仕入れ先, 原価(税込), 入数, 最低ロット, 目標日数（同じSKUは上書き）</span>
+        <span className="text-xs text-slate-500">列：SKU, ASIN, 商品名, 仕入れ先, 原価(税込), 入数, 最低ロット, 目標日数（同じSKUは上書き）。任意の列：仕入れ先コード, 仕入れ先の入数</span>
         {message && <p className={`w-full ${message.ok ? "text-emerald-700" : "text-red-600"}`}>{message.text}</p>}
       </div>
 
