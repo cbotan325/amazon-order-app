@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { addDays, csvCell, decompose, flagsOf, latestBatches, pickComparison, sumMetrics, uniquePeriods, ZERO, type Metrics } from "./sales";
+import { addDays, cartConversion, csvCell, decompose, flagsOf, latestBatches, pickComparison, sumMetrics, uniquePeriods, ZERO, type Metrics } from "./sales";
 
 const m = (sessions: number | null, units: number, sales: number | null, buyBoxPct: number | null = null, pageViews: number | null = sessions): Metrics => ({ sessions, units, sales, buyBoxPct, pageViews });
-const total = (e: ReturnType<typeof decompose>) => e!.sessions + e!.conversion + e!.price;
+const total = (e: ReturnType<typeof decompose>) => e!.sessions + (e!.cart ?? 0) + e!.conversion + e!.price;
 
 describe("増減額の内訳", () => {
   it("仕様書の例と一致する", () => {
-    expect(decompose(m(1000, 50, 100000), m(900, 36, 68400))).toEqual({ sessions: -8766, conversion: -18566, price: -4268 });
+    expect(decompose(m(1000, 50, 100000), m(900, 36, 68400))).toEqual({ sessions: -8766, cart: null, conversion: -18566, price: -4268 });
   });
   it("合計はいつも増減額と一致する", () => {
     for (let i = 1; i < 300; i++) {
@@ -22,7 +22,31 @@ describe("増減額の内訳", () => {
     expect(e.price).toBe(0);
   });
   it("変化が無ければすべて0", () => {
-    expect(decompose(m(100, 10, 10000), m(100, 10, 10000))).toEqual({ sessions: 0, conversion: 0, price: 0 });
+    expect(decompose(m(100, 10, 10000), m(100, 10, 10000))).toEqual({ sessions: 0, cart: null, conversion: 0, price: 0 });
+  });
+  it("カート獲得率があれば4つに分け、カートの低下を購入率の低下と取り違えない", () => {
+    // カートが半分になり、取れたときの購入率（25%）は変わらない
+    const e = decompose(m(1000, 50, 100000, 20), m(1000, 25, 50000, 10))!;
+    expect(e).toEqual({ sessions: 0, cart: -50000, conversion: 0, price: 0 });
+    expect(cartConversion(m(1000, 50, 100000, 20))).toBeCloseTo(0.25);
+  });
+  it("4つに分けても合計は増減額と一致し、アクセスと単価の影響は変わらない", () => {
+    for (let i = 1; i < 300; i++) {
+      const a = m(1 + ((i * 37) % 991), 1 + ((i * 13) % 97), 1 + ((i * 7919) % 99991), 1 + ((i * 17) % 100));
+      const b = m(1 + ((i * 53) % 887), 1 + ((i * 29) % 89), 1 + ((i * 6101) % 88883), 1 + ((i * 31) % 100));
+      const e = decompose(a, b)!;
+      const three = decompose({ ...a, buyBoxPct: null }, b)!;
+      expect(total(e)).toBe(b.sales! - a.sales!);
+      expect(e.cart).not.toBeNull();
+      expect(Math.abs(e.sessions - three.sessions)).toBeLessThanOrEqual(2);
+      expect(Math.abs(e.price - three.price)).toBeLessThanOrEqual(2);
+    }
+  });
+  it("カート獲得率が片方でも0か不明なら、カートを分けずに3つで出す", () => {
+    for (const box of [0, null]) {
+      const e = decompose(m(100, 10, 10000, 50), m(100, 5, 5000, box))!;
+      expect(e).toEqual({ sessions: 0, cart: null, conversion: -5000, price: 0 });
+    }
   });
   it("0や不明があれば分けない", () => {
     const ok = m(100, 10, 10000);
@@ -45,9 +69,21 @@ describe("まとめ", () => {
 
 describe("目印", () => {
   const labels = (a: Metrics, b: Metrics, oos = false) => flagsOf(a, b, decompose(a, b), oos).map((f) => f.label);
-  it("カート獲得率が10ポイント低下で付く", () => {
-    expect(labels(m(100, 10, 10000, 90), m(100, 9, 9000, 80))).toContain("カートを失った可能性");
-    expect(labels(m(100, 10, 10000, 90), m(100, 9, 9000, 80.1))).not.toContain("カートを失った可能性");
+  it("カート獲得率が3ポイント以上、かつ3割以上の低下で付く", () => {
+    const lost = (a: number | null, b: number | null) => labels(m(100, 10, 10000, a), m(100, 9, 9000, b)).includes("カートを失った可能性");
+    expect(lost(11, 4)).toBe(true);
+    expect(lost(10, 7)).toBe(true); // ちょうど3ポイント・3割
+    expect(lost(20, 0)).toBe(true);
+    expect(lost(10, 7.1)).toBe(false); // 3ポイント未満
+    expect(lost(90, 80)).toBe(false); // 3割未満
+    expect(lost(2, 0)).toBe(false); // もともと小さい
+    expect(lost(null, 0)).toBe(false);
+  });
+  it("カートの影響が最大のとき、目印を重ねない", () => {
+    expect(labels(m(1000, 50, 100000, 20), m(1000, 25, 50000, 10))).toEqual(["カートを失った可能性"]);
+    expect(labels(m(1000, 50, 100000, 20), m(1000, 40, 80000, 16))).toEqual(["カート獲得率の低下"]);
+    expect(labels(m(1000, 25, 50000, 10), m(1000, 50, 100000, 20))).toEqual(["カート獲得率の上昇"]);
+    expect(labels(m(1000, 50, 100000, 20), m(1000, 25, 50000, 20))).toEqual(["カート取得時の購入率の低下"]);
   });
   it("影響が最大の数字を出す", () => {
     expect(labels(m(1000, 50, 100000), m(900, 36, 68400))).toEqual(["購入率の低下"]);
