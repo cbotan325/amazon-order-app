@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useCompany } from "@/components/AppShell";
+import { TodoCard } from "@/components/TodoCard";
 import { loadPlanning, type Planning } from "@/lib/data";
 import { todayJst, yen } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
@@ -10,7 +11,17 @@ import type { PaymentMethod } from "@/lib/types";
 
 type Filter = "all" | "suggested" | "near";
 
-export default function PlanningPage() {
+export default function HomePage() {
+  // やることは、発注提案の読み込みを待たず（失敗しても）出す
+  return (
+    <div className="space-y-6">
+      <TodoCard />
+      <OrderPlanning />
+    </div>
+  );
+}
+
+function OrderPlanning() {
   const { company } = useCompany();
   const [data, setData] = useState<Planning | null>(null);
   const [error, setError] = useState<string | null>(null);

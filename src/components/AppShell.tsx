@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { disablePush } from "@/lib/push-client";
 import { supabase } from "@/lib/supabase";
 import type { Company } from "@/lib/types";
 
@@ -33,6 +34,7 @@ const NAV = [
   { href: "/budget", label: "予算" },
   { href: "/cash", label: "資金確認" },
   { href: "/sales", label: "売上分析" },
+  { href: "/reminders", label: "やること・通知" },
 ];
 
 const STORAGE_KEY = "currentCompanyId";
@@ -88,12 +90,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <CompanyContext value={{ company, companies, color, userId: session.user.id }}>
-      <div className="flex min-h-screen">
-        <aside className="w-52 shrink-0 border-r border-slate-100 bg-white px-4 py-6">
-          <div className="mb-6 px-2 text-lg font-bold text-indigo-700">発注アシスト</div>
+      <div className="min-h-screen md:flex">
+        <aside className="border-b border-slate-100 bg-white px-4 py-3 md:w-52 md:shrink-0 md:border-r md:border-b-0 md:py-6">
+          <div className="mb-2 px-2 text-lg md:mb-6 font-bold text-indigo-700">発注アシスト</div>
           <select
             aria-label="操作する会社"
-            className={`input mb-6 w-full border-2! px-1! text-[13px]! font-bold ${color.select}`}
+            className={`input mb-3 w-full md:mb-6 border-2! px-1! text-[13px]! font-bold ${color.select}`}
             value={company.id}
             onChange={(e) => {
               localStorage.setItem(STORAGE_KEY, e.target.value);
@@ -106,12 +108,12 @@ export function AppShell({ children }: { children: ReactNode }) {
               </option>
             ))}
           </select>
-          <nav className="space-y-1">
+          <nav className="flex gap-1 overflow-x-auto md:block md:space-y-1">
             {NAV.map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
-                className={`block rounded-lg px-3 py-2 text-sm ${
+                className={`block shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm ${
                   pathname === n.href ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"
                 }`}
               >
@@ -119,16 +121,22 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             ))}
           </nav>
-          <button className="mt-8 px-3 text-xs text-slate-400 hover:text-slate-600" onClick={() => supabase().auth.signOut()}>
+          <button className="mt-3 px-3 text-xs text-slate-400 hover:text-slate-600 md:mt-8"
+            onClick={async () => {
+              // ログアウトした端末に、この人の通知が届き続けないようにする
+              await disablePush().catch(() => {});
+              await supabase().auth.signOut();
+            }}
+          >
             ログアウト
           </button>
         </aside>
         <div className="min-w-0 flex-1">
-          <div className={`sticky top-0 z-10 flex flex-wrap items-baseline gap-x-3 px-8 py-3 text-white ${color.bar}`}>
+          <div className={`sticky top-0 z-10 flex flex-wrap items-baseline gap-x-3 px-4 py-3 text-white md:px-8 ${color.bar}`}>
             <span className="text-xs">操作中の会社</span>
             <span className="text-lg font-bold">{company.name}</span>
           </div>
-          <main key={company.id} className="p-8">
+          <main key={company.id} className="p-4 md:p-8">
             {children}
           </main>
         </div>

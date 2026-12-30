@@ -13,3 +13,8 @@ export function toInt(v: unknown): number | null {
   const n = Number(s);
   return Number.isFinite(n) ? Math.round(n) : null;
 }
+
+/** 日本時間の今の時刻（HH:MM） */
+export function nowJst(): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" }).format(new Date());
+}
