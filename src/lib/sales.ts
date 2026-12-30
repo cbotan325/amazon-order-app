@@ -1,6 +1,6 @@
 // 売上分析の計算（純粋関数）。
 // 仕様: cbotan325/dev-hq specs/amazon-buppan-sales-analysis.md
-// 売上 = アクセス数 × 購入率 × 平均単価
+// 売上 = アクセス数 × カート獲得率 × カートを取れたときの購入率 × 平均単価
 
 export type Metrics = {
   units: number;
@@ -34,41 +34,62 @@ export function sumMetrics(list: Metrics[]): Metrics {
 }
 
 export const conversion = (m: Metrics) => (m.sessions ? m.units / m.sessions : null);
+/** カートを取れたときの購入率。カート獲得率が0や不明なら出せないので null */
+export const cartConversion = (m: Metrics) => (m.sessions && m.buyBoxPct ? m.units / (m.sessions * (m.buyBoxPct / 100)) : null);
 export const averagePrice = (m: Metrics) => (m.units > 0 && m.sales !== null ? m.sales / m.units : null);
 
-export type Effects = { sessions: number; conversion: number; price: number };
+/** cart が null のときは、カート獲得率が0か不明で分けられず、conversion にカートの影響も含む */
+export type Effects = { sessions: number; cart: number | null; conversion: number; price: number };
+type EffectKey = keyof Effects;
 
 /**
- * 売上の増減額を3つの数字の影響に分ける（円の整数。合計は増減額と必ず一致）。
+ * 売上の増減額を4つの数字の影響に分ける（円の整数。合計は増減額と必ず一致）。
  * どちらかの期間に0や不明があれば分けられないので null。
+ * カート獲得率だけが0か不明なら、カートを分けずに3つで出す（cart は null）。
  */
 export function decompose(prev: Metrics, cur: Metrics): Effects | null {
   if (!prev.sales || !cur.sales || !prev.sessions || !cur.sessions || !prev.units || !cur.units) return null;
   const delta = cur.sales - prev.sales;
   const l = delta === 0 ? cur.sales : delta / Math.log(cur.sales / prev.sales);
+  const effect = (before: number, after: number) => l * Math.log(after / before);
+  const prevWon = cartConversion(prev);
+  const curWon = cartConversion(cur);
+  const split = prevWon !== null && curWon !== null;
   const raw: Effects = {
-    sessions: l * Math.log(cur.sessions / prev.sessions),
-    conversion: l * Math.log(conversion(cur)! / conversion(prev)!),
-    price: l * Math.log(averagePrice(cur)! / averagePrice(prev)!),
+    sessions: effect(prev.sessions, cur.sessions),
+    cart: split ? effect(prev.buyBoxPct!, cur.buyBoxPct!) : null,
+    conversion: split ? effect(prevWon, curWon) : effect(conversion(prev)!, conversion(cur)!),
+    price: effect(averagePrice(prev)!, averagePrice(cur)!),
   };
   // `+ 0` は -0 を 0 にそろえるため
+  const round = (n: number) => Math.round(n) + 0;
   const out: Effects = {
-    sessions: Math.round(raw.sessions) + 0,
-    conversion: Math.round(raw.conversion) + 0,
-    price: Math.round(raw.price) + 0,
+    sessions: round(raw.sessions),
+    cart: raw.cart === null ? null : round(raw.cart),
+    conversion: round(raw.conversion),
+    price: round(raw.price),
   };
   // 丸めの端数は、影響がいちばん大きい項目で合わせる
-  out[largestEffect(raw)] += delta - (out.sessions + out.conversion + out.price);
+  const k = largestEffect(raw);
+  out[k] = out[k]! + delta - (out.sessions + (out.cart ?? 0) + out.conversion + out.price);
   return out;
 }
 
-export function largestEffect(e: Effects): keyof Effects {
-  return (Object.keys(e) as (keyof Effects)[]).reduce((a, b) => (Math.abs(e[b]) > Math.abs(e[a]) ? b : a));
+export function largestEffect(e: Effects): EffectKey {
+  return (Object.keys(e) as EffectKey[]).reduce((a, b) => (Math.abs(e[b] ?? 0) > Math.abs(e[a] ?? 0) ? b : a));
 }
 
 // 目印の基準（最初の仮の値。運用しながらここだけ直す）
-export const BUY_BOX_DROP_POINTS = 10;
+export const BUY_BOX_DROP_POINTS = 3; // 低下した幅（ポイント）
+export const BUY_BOX_DROP_RATIO = 0.3; // 前の期間に対する低下の割合
 export const MIN_UNITS = 10;
+
+/** カート獲得率が「3ポイント以上、かつ前の期間から3割以上」下がったか（1e-9 は小数の誤差よけ） */
+export function isCartLost(prev: number | null, cur: number | null): boolean {
+  if (prev === null || cur === null) return false;
+  const drop = prev - cur + 1e-9;
+  return drop >= BUY_BOX_DROP_POINTS && drop >= prev * BUY_BOX_DROP_RATIO;
+}
 
 export type Flag = { label: string; tone: "red" | "amber" | "blue" | "gray" };
 
@@ -76,18 +97,21 @@ export type Flag = { label: string; tone: "red" | "amber" | "blue" | "gray" };
 export function flagsOf(prev: Metrics, cur: Metrics, effects: Effects | null, outOfStock: boolean): Flag[] {
   const flags: Flag[] = [];
   if (outOfStock) flags.push({ label: "欠品の可能性", tone: "red" });
-  if (prev.buyBoxPct !== null && cur.buyBoxPct !== null && prev.buyBoxPct - cur.buyBoxPct >= BUY_BOX_DROP_POINTS) {
-    flags.push({ label: "カートを失った可能性", tone: "red" });
-  }
+  const lostCart = isCartLost(prev.buyBoxPct, cur.buyBoxPct);
+  if (lostCart) flags.push({ label: "カートを失った可能性", tone: "red" });
   if (effects) {
     const k = largestEffect(effects);
-    const up = effects[k] > 0;
+    const value = effects[k] ?? 0;
+    const up = value > 0;
+    const rate = effects.cart === null ? "購入率" : "カート取得時の購入率";
     const label = {
       sessions: up ? "アクセス増" : "アクセス減",
-      conversion: up ? "購入率の上昇" : "購入率の低下",
+      cart: up ? "カート獲得率の上昇" : "カート獲得率の低下",
+      conversion: up ? `${rate}の上昇` : `${rate}の低下`,
       price: up ? "単価の上昇" : "単価の低下",
     }[k];
-    if (effects[k] !== 0) flags.push({ label, tone: up ? "blue" : "amber" });
+    // カートの低下は、上の赤い目印が付いていれば重ねて出さない
+    if (value !== 0 && !(k === "cart" && !up && lostCart)) flags.push({ label, tone: up ? "blue" : "amber" });
   }
   if (prev.units + cur.units < MIN_UNITS) flags.push({ label: "数が少なく判断できない", tone: "gray" });
   return flags;

@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { todayJst, yen } from "@/lib/format";
-import { addDays, averagePrice, conversion, pickComparison, sumMetrics, toCsv, type Comparison, type Flag, type Metrics, type SalesBatch } from "@/lib/sales";
+import { addDays, averagePrice, cartConversion, conversion, pickComparison, sumMetrics, toCsv, type Comparison, type Flag, type Metrics, type SalesBatch } from "@/lib/sales";
 import { loadComparison, loadPeriods, loadRecords, type SalesEvent, type SalesReason, type SalesRow } from "@/lib/sales-data";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
@@ -27,6 +27,10 @@ const signed = (n: number | null) => (n === null ? "-" : `${n > 0 ? "+" : n < 0 
 const signColor = (n: number | null) => (n === null || n === 0 ? "text-slate-500" : n > 0 ? "text-sky-700" : "text-red-600");
 const conversionPct = (m: Metrics) => {
   const c = conversion(m);
+  return c === null ? null : c * 100;
+};
+const cartConversionPct = (m: Metrics) => {
+  const c = cartConversion(m);
   return c === null ? null : c * 100;
 };
 const rangeOf = (list: SalesBatch[]) => `${addDays(list.at(-1)!.period_end, -6)}〜${list[0].period_end}`;
@@ -127,16 +131,16 @@ export default function SalesPage() {
     const start = addDays(comparison.previous.at(-1)!.period_end, -6);
     const header = [
       "SKU", "商品名", "前の期間", "今回の期間", "売上(前)", "売上(今回)", "増減額",
-      "アクセス数の影響", "購入率の影響", "平均単価の影響",
-      "アクセス数(前)", "アクセス数(今回)", "販売数(前)", "販売数(今回)", "購入率%(前)", "購入率%(今回)",
+      "アクセス数の影響", "カートの影響", "カート取得時の購入率の影響（カートの影響が空欄なら、カートの分も含む）", "平均単価の影響",
+      "アクセス数(前)", "アクセス数(今回)", "販売数(前)", "販売数(今回)", "購入率%(前)", "購入率%(今回)", "カート取得時の購入率%(前)", "カート取得時の購入率%(今回)",
       "平均単価(前)", "平均単価(今回)", "カート獲得率%(前)", "カート獲得率%(今回)", "目印", "期間中に自社で変えたこと", "過去の理由と判定",
     ];
     const r1 = (n: number | null) => (n === null ? null : Math.round(n * 10) / 10);
     const r0 = (n: number | null) => (n === null ? null : Math.round(n));
     const body = rows.map((r) => [
       r.sku, r.name, rangeOf(comparison.previous), rangeOf(comparison.current), r.prev.sales, r.cur.sales, r.delta,
-      r.effects?.sessions ?? null, r.effects?.conversion ?? null, r.effects?.price ?? null,
-      r.prev.sessions, r.cur.sessions, r.prev.units, r.cur.units, r1(conversionPct(r.prev)), r1(conversionPct(r.cur)),
+      r.effects?.sessions ?? null, r.effects?.cart ?? null, r.effects?.conversion ?? null, r.effects?.price ?? null,
+      r.prev.sessions, r.cur.sessions, r.prev.units, r.cur.units, r1(conversionPct(r.prev)), r1(conversionPct(r.cur)), r1(cartConversionPct(r.prev)), r1(cartConversionPct(r.cur)),
       r0(averagePrice(r.prev)), r0(averagePrice(r.cur)), r1(r.prev.buyBoxPct), r1(r.cur.buyBoxPct),
       r.flags.map((f) => f.label).join("／"),
       records.events
@@ -228,11 +232,12 @@ export default function SalesPage() {
               直前の週が取り込まれていないため、{comparison.gapDays}日空いた前の週と比べています。
             </p>
           )}
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
             <Summary label="売上" cur={money(curTotal.sales)} prev={money(prevTotal.sales)} />
             <Summary label="アクセス数" cur={num(curTotal.sessions)} prev={num(prevTotal.sessions)} />
             <Summary label="購入率" cur={pct(conversionPct(curTotal))} prev={pct(conversionPct(prevTotal))} />
             <Summary label="カート獲得率" cur={pct(curTotal.buyBoxPct)} prev={pct(prevTotal.buyBoxPct)} />
+            <Summary label="カートを取れたときの購入率" cur={pct(cartConversionPct(curTotal))} prev={pct(cartConversionPct(prevTotal))} />
           </div>
 
           <div className="card">
@@ -249,13 +254,14 @@ export default function SalesPage() {
                 <thead className="border-b border-slate-100">
                   <tr>
                     <th className="th">商品</th>
+                    <th className="th">目印（可能性）</th>
                     <th className="th text-right!">売上（前 → 今回）</th>
                     <th className="th text-right!">増減額</th>
                     <th className="th text-right!">アクセス数の影響</th>
-                    <th className="th text-right!">購入率の影響</th>
+                    <th className="th text-right!">カートの影響</th>
+                    <th className="th text-right!">購入率の影響※</th>
                     <th className="th text-right!">単価の影響</th>
                     <th className="th text-right!">カート獲得率</th>
-                    <th className="th">目印（可能性）</th>
                     <th className="th" />
                   </tr>
                 </thead>
@@ -269,20 +275,6 @@ export default function SalesPage() {
                           </div>
                           <div className="text-xs text-slate-400">{r.sku}</div>
                         </td>
-                        <td className="td text-right">
-                          <span className="text-slate-400">{money(r.prev.sales)} → </span>
-                          {money(r.cur.sales)}
-                        </td>
-                        <td className={`td text-right font-medium ${signColor(r.delta)}`}>{signed(r.delta)}</td>
-                        {(["sessions", "conversion", "price"] as const).map((k) => (
-                          <td key={k} className={`td text-right ${signColor(r.effects?.[k] ?? null)}`}>
-                            {signed(r.effects?.[k] ?? null)}
-                          </td>
-                        ))}
-                        <td className="td text-right">
-                          <span className="text-slate-400">{pct(r.prev.buyBoxPct)} → </span>
-                          {pct(r.cur.buyBoxPct)}
-                        </td>
                         <td className="td">
                           <div className="flex flex-wrap gap-1">
                             {r.flags.map((f) => (
@@ -292,6 +284,20 @@ export default function SalesPage() {
                             ))}
                           </div>
                         </td>
+                        <td className="td text-right">
+                          <span className="text-slate-400">{money(r.prev.sales)} → </span>
+                          {money(r.cur.sales)}
+                        </td>
+                        <td className={`td text-right font-medium ${signColor(r.delta)}`}>{signed(r.delta)}</td>
+                        {(["sessions", "cart", "conversion", "price"] as const).map((k) => (
+                          <td key={k} className={`td text-right ${signColor(r.effects?.[k] ?? null)}`}>
+                            {signed(r.effects?.[k] ?? null)}
+                          </td>
+                        ))}
+                        <td className="td text-right">
+                          <span className="text-slate-400">{pct(r.prev.buyBoxPct)} → </span>
+                          {pct(r.cur.buyBoxPct)}
+                        </td>
                         <td className="td">
                           <button className="btn-ghost" aria-expanded={open === r.sku} onClick={() => setOpen(open === r.sku ? null : r.sku)}>
                             {open === r.sku ? "閉じる" : "記録"}
@@ -300,7 +306,7 @@ export default function SalesPage() {
                       </tr>
                       {open === r.sku && (
                         <tr className="border-b border-slate-100 bg-slate-50">
-                          <td colSpan={9} className="p-4">
+                          <td colSpan={10} className="p-4">
                             <Records
                               key={r.sku}
                               base={{ company_id: company.id, seller_id: sellerId, sku: r.sku }}
@@ -318,7 +324,7 @@ export default function SalesPage() {
                   ))}
                   {shown.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="td text-slate-400">
+                      <td colSpan={10} className="td text-slate-400">
                         当てはまる商品がありません
                       </td>
                     </tr>
@@ -327,7 +333,9 @@ export default function SalesPage() {
               </table>
             </div>
             <p className="mt-3 text-xs text-slate-500">
-              3つの影響の合計は増減額と一致します。どちらかの期間の売上やアクセスが0の商品は、内訳を「-」にしています。
+              4つの影響の合計は増減額と一致します。どちらかの期間の売上やアクセスが0の商品は、内訳を「-」にしています。
+              <br />
+              ※購入率は「カートを取れたときの購入率」です。カートの影響だけが「-」の商品は、カート獲得率が0か不明のため、購入率の影響にカートの分も含みます。
             </p>
           </div>
         </>
@@ -389,7 +397,7 @@ function Records({
     <div className="space-y-4 text-sm">
       <p className="text-slate-600">
         アクセス数 {num(row.prev.sessions)} → {num(row.cur.sessions)}　／　販売数 {num(row.prev.units)} → {num(row.cur.units)}　／　購入率 {pct(conversionPct(row.prev))} →{" "}
-        {pct(conversionPct(row.cur))}　／　平均単価 {price(row.prev)} → {price(row.cur)}
+        {pct(conversionPct(row.cur))}（カートを取れたとき {pct(cartConversionPct(row.prev))} → {pct(cartConversionPct(row.cur))}）　／　平均単価 {price(row.prev)} → {price(row.cur)}
       </p>
       <div className="grid gap-4 xl:grid-cols-2">
         <section className="card space-y-3">
