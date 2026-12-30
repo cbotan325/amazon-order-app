@@ -10,6 +10,7 @@ import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { addDays } from "@/lib/sales";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
+import { mainSellerFirst } from "@/lib/sellers";
 
 type Kind = "sales_30d" | "sales_7d" | "inventory";
 const KINDS: { kind: Kind; label: string; report: string; hint: string }[] = [
@@ -71,8 +72,9 @@ export default function ImportPage() {
       sb.from("sellers").select("*").eq("company_id", company.id).order("name"),
       sb.from("import_batches").select("id, seller_id, kind, file_name, row_count, imported_at, period_start, period_end").eq("company_id", company.id).order("imported_at", { ascending: false }).limit(20),
     ]);
-    setSellers(s.data ?? []);
-    setSellerId((cur) => cur || s.data?.[0]?.id || "");
+    const list = mainSellerFirst<Seller>(s.data ?? []);
+    setSellers(list);
+    setSellerId((cur) => cur || list[0]?.id || "");
     setHistory(b.data ?? []);
   }
 

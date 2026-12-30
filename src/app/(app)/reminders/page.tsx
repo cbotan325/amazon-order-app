@@ -8,6 +8,7 @@ import { isMissingTable, must } from "@/lib/query";
 import { WEEKDAYS, type ReminderTask } from "@/lib/reminders";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
+import { mainSellerFirst } from "@/lib/sellers";
 
 const ORDER = [1, 2, 3, 4, 5, 6, 0]; // 月曜から並べる
 const blank = { title: "", sellerId: "", weekdays: [1, 2, 3, 4, 5], time: "09:00" };
@@ -29,7 +30,7 @@ export default function RemindersPage() {
     if (isMissingTable(t.error)) return setNeedsSetup(true);
     try {
       setTasks(must<ReminderTask[]>(t));
-      setSellers(must<Seller[]>(s));
+      setSellers(mainSellerFirst(must<Seller[]>(s)));
     } catch (e) {
       setError((e as Error).message);
     }

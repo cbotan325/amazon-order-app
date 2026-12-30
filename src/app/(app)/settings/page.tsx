@@ -5,6 +5,7 @@ import { useCompany } from "@/components/AppShell";
 import { MethodSelect } from "@/components/fields";
 import { supabase } from "@/lib/supabase";
 import type { Seller, Supplier } from "@/lib/types";
+import { mainSellerFirst } from "@/lib/sellers";
 
 export default function SettingsPage() {
   const { company } = useCompany();
@@ -20,7 +21,7 @@ export default function SettingsPage() {
       sb.from("sellers").select("*").eq("company_id", company.id).order("name"),
       sb.from("suppliers").select("*").eq("company_id", company.id).order("name"),
     ]);
-    setSellers(s.data ?? []);
+    setSellers(mainSellerFirst<Seller>(s.data ?? []));
     setSuppliers(sup.data ?? []);
   }
 
