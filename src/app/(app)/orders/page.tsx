@@ -2,8 +2,10 @@
 
 import { Fragment, useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
+import { MethodSelect } from "@/components/fields";
 import { yen } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
+import type { PaymentMethod } from "@/lib/types";
 
 type Order = {
   id: string;
@@ -11,6 +13,7 @@ type Order = {
   status: "draft" | "confirmed" | "received";
   confirmed_at: string | null;
   received_at: string | null;
+  payment_method?: PaymentMethod; // 予算・資金確認のSQLを流すまでは無い
   suppliers: { name: string } | null;
   purchase_order_items: { id: string; qty: number; amount: number; products: { sku: string; name: string } | null }[];
 };
@@ -25,7 +28,7 @@ export default function OrdersPage() {
   async function load() {
     const { data, error } = await supabase()
       .from("purchase_orders")
-      .select("id, week_start, status, confirmed_at, received_at, suppliers(name), purchase_order_items(id, qty, amount, products(sku, name))")
+      .select("*, suppliers(name), purchase_order_items(id, qty, amount, products(sku, name))")
       .eq("company_id", company.id)
       .order("confirmed_at", { ascending: false })
       .limit(50);
@@ -41,6 +44,12 @@ export default function OrdersPage() {
 
   async function markReceived(id: string) {
     const { error } = await supabase().from("purchase_orders").update({ status: "received", received_at: new Date().toISOString() }).eq("id", id);
+    if (error) setError(error.message);
+    load();
+  }
+
+  async function setMethod(id: string, payment_method: PaymentMethod) {
+    const { error } = await supabase().from("purchase_orders").update({ payment_method }).eq("id", id);
     if (error) setError(error.message);
     load();
   }
@@ -66,6 +75,7 @@ export default function OrdersPage() {
               <th className="th">仕入れ先</th>
               <th className="th text-right">商品数</th>
               <th className="th text-right">金額</th>
+              <th className="th">支払い方法</th>
               <th className="th">状態</th>
               <th className="th" />
             </tr>
@@ -81,6 +91,9 @@ export default function OrdersPage() {
                     <td className="td">{o.suppliers?.name ?? "未設定"}</td>
                     <td className="td text-right">{o.purchase_order_items.length}</td>
                     <td className="td text-right">{yen(amt)}</td>
+                    <td className="td" onClick={(e) => e.stopPropagation()}>
+                      {o.payment_method ? <MethodSelect label="支払い方法" value={o.payment_method} onChange={(v) => setMethod(o.id, v)} /> : "-"}
+                    </td>
                     <td className="td">
                       {o.status === "received" ? (
                         <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">入荷済み</span>
@@ -109,7 +122,7 @@ export default function OrdersPage() {
                   </tr>
                   {open === o.id && (
                     <tr>
-                      <td colSpan={7} className="bg-slate-50 px-6 py-3">
+                      <td colSpan={8} className="bg-slate-50 px-6 py-3">
                         <ul className="space-y-1 text-sm">
                           {o.purchase_order_items.map((i) => (
                             <li key={i.id} className="flex gap-4">
@@ -128,7 +141,7 @@ export default function OrdersPage() {
             })}
             {orders.length === 0 && (
               <tr>
-                <td className="td text-slate-400" colSpan={7}>
+                <td className="td text-slate-400" colSpan={8}>
                   まだ発注はありません
                 </td>
               </tr>
