@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
+import { ScrollTopButton } from "@/components/ScrollTopButton";
 import { disablePush } from "@/lib/push-client";
 import { supabase } from "@/lib/supabase";
 import type { Company } from "@/lib/types";
@@ -91,7 +92,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <CompanyContext value={{ company, companies, color, userId: session.user.id }}>
       <div className="min-h-screen md:flex">
-        <aside className="border-b border-slate-100 bg-white px-4 py-3 md:w-52 md:shrink-0 md:border-r md:border-b-0 md:py-6">
+        {/* パソコンでは左のメニューを画面に固定し、下までスクロールしても消えないようにする */}
+        <aside className="border-b border-slate-100 bg-white px-4 py-3 md:sticky md:top-0 md:h-screen md:w-52 md:shrink-0 md:overflow-y-auto md:border-r md:border-b-0 md:py-6">
           <div className="mb-2 px-2 text-lg md:mb-6 font-bold text-indigo-700">発注アシスト</div>
           <select
             aria-label="操作する会社"
@@ -139,6 +141,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <main key={company.id} className="p-4 md:p-8">
             {children}
           </main>
+          <ScrollTopButton />
         </div>
       </div>
     </CompanyContext>
