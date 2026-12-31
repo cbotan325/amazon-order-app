@@ -6,11 +6,12 @@ import { useCompany } from "@/components/AppShell";
 import { TodoCard } from "@/components/TodoCard";
 import { loadPlanning, type Planning } from "@/lib/data";
 import { todayJst, yen } from "@/lib/format";
+import { draftKey, parseDraft, pickedRows, staleDraftKeys, uncheckedSuggestions, type OrderDraft } from "@/lib/order-draft";
 import { matchesQuery } from "@/lib/search";
 import { supabase } from "@/lib/supabase";
 import type { PaymentMethod } from "@/lib/types";
 
-type Filter = "all" | "suggested" | "near";
+type Filter = "all" | "suggested" | "near" | "unchecked";
 
 export default function HomePage() {
   // やることは、発注提案の読み込みを待たず（失敗しても）出す
@@ -26,36 +27,61 @@ function OrderPlanning() {
   const { company } = useCompany();
   const [data, setData] = useState<Planning | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 直した発注数と「発注する」のチェック。再読み込みしても消えないよう端末に残す（会社・日付ごと）
   const [edits, setEdits] = useState<Record<string, number>>({});
+  const [checked, setChecked] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState<Filter>("suggested");
   const [query, setQuery] = useState("");
+  const [reviewing, setReviewing] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [day] = useState(() => todayJst());
 
-  const reload = useCallback(() => {
-    setError(null);
-    loadPlanning(company.id, todayJst())
-      .then((d) => {
-        setData(d);
-        setEdits({});
-      })
-      .catch((e: Error) => setError(e.message));
-  }, [company.id]);
+  const reload = useCallback(
+    (keepDraft: boolean) => {
+      setError(null);
+      loadPlanning(company.id, day)
+        .then((d) => {
+          setData(d);
+          if (!keepDraft) {
+            const draft = readDraft(company.id, day, new Set(d.rows.map((r) => r.product.id)));
+            setEdits(draft.edits);
+            setChecked(new Set(draft.checked));
+          }
+        })
+        .catch((e: Error) => setError(e.message));
+    },
+    [company.id, day],
+  );
 
   // 会社が変わったら読み直す（定期的な再取得はしない）
   useEffect(() => {
-    void Promise.resolve().then(reload);
+    void Promise.resolve().then(() => reload(false));
   }, [reload]);
+
+  useEffect(() => {
+    if (data) writeDraft(company.id, day, { edits, checked: [...checked] });
+  }, [data, company.id, day, edits, checked]);
 
   const qtyOf = useCallback(
     (id: string, suggested: number) => (edits[id] !== undefined ? edits[id] : suggested),
     [edits],
   );
 
-  const total = useMemo(() => {
-    if (!data) return 0;
-    return data.rows.reduce((s, r) => s + qtyOf(r.product.id, r.plan.suggested) * r.product.unit_cost, 0);
-  }, [data, qtyOf]);
+  // 発注に入るのはチェックした商品だけ。合計と予算の判定もそれで計る
+  const picks = useMemo(() => {
+    if (!data) return [];
+    return data.rows.map((r) => ({
+      r,
+      id: r.product.id,
+      supplierKey: r.product.supplier_id ?? "none",
+      suggested: r.plan.suggested,
+      qty: qtyOf(r.product.id, r.plan.suggested),
+      checked: checked.has(r.product.id),
+    }));
+  }, [data, qtyOf, checked]);
+  const picked = pickedRows(picks);
+  const total = picked.reduce((s, p) => s + p.qty * p.r.product.unit_cost, 0);
 
   if (error) return <p className="text-sm text-red-600">読み込みに失敗しました：{error}</p>;
   if (!data) return <p className="text-sm text-slate-500">読み込み中…</p>;
@@ -63,27 +89,48 @@ function OrderPlanning() {
   const near = data.rows.filter((r) => r.plan.nearStockout);
   const overBudget = data.spentThisWeek + total > data.cap;
   const notOrdered = data.ordersThisWeek === 0; // 週は月曜始まりなので、月曜以降ずっと対象
+  const unchecked = uncheckedSuggestions(picks);
   const searching = query.trim() !== "";
   // 検索中はタブに関係なく、すべての商品から探す（発注数0の商品も見つけて数を入れられるように）
-  const visible = data.rows.filter((r) =>
+  const visible = picks.filter(({ r, qty, suggested, checked: on }) =>
     searching
       ? matchesQuery([r.product.name, r.product.sku, r.product.asin, r.supplier?.name, r.seller?.name], query)
-      : filter === "all" ? true : filter === "near" ? r.plan.nearStockout : qtyOf(r.product.id, r.plan.suggested) > 0 || r.plan.nearStockout,
+      : filter === "all"
+        ? true
+        : filter === "near"
+          ? r.plan.nearStockout
+          : filter === "unchecked"
+            ? suggested > 0 && !on
+            : on || suggested > 0 || qty > 0 || r.plan.nearStockout,
   );
+  const visibleIds = new Set(visible.map((p) => p.id));
+  const hiddenPicked = picked.filter((p) => !visibleIds.has(p.id)).length;
 
-  // 仕入れ先ごとにまとめて確定
-  const bySupplier = new Map<string, { name: string; method: PaymentMethod | undefined; items: { productId: string; qty: number; unitCost: number }[] }>();
-  for (const r of data.rows) {
-    const qty = qtyOf(r.product.id, r.plan.suggested);
-    if (qty <= 0) continue;
-    const key = r.product.supplier_id ?? "none";
-    const g = bySupplier.get(key) ?? { name: r.supplier?.name ?? "仕入れ先未設定", method: r.supplier?.payment_method, items: [] };
-    g.items.push({ productId: r.product.id, qty, unitCost: r.product.unit_cost });
-    bySupplier.set(key, g);
+  // 仕入れ先ごとにまとめて確定（チェックした商品だけ）
+  const bySupplier = new Map<string, { name: string; method: PaymentMethod | undefined; items: typeof picked }>();
+  for (const p of picked) {
+    const g = bySupplier.get(p.supplierKey) ?? { name: p.r.supplier?.name ?? "仕入れ先未設定", method: p.r.supplier?.payment_method, items: [] };
+    g.items.push(p);
+    bySupplier.set(p.supplierKey, g);
   }
 
-  const visibleIds = new Set(visible.map((r) => r.product.id));
-  const hiddenOrdered = data.rows.filter((r) => !visibleIds.has(r.product.id) && qtyOf(r.product.id, r.plan.suggested) > 0).length;
+  function setQty(id: string, n: number) {
+    setEdits({ ...edits, [id]: n });
+    // 数を入れたら発注する、0にしたら発注しない、とみなす
+    const next = new Set(checked);
+    if (n > 0) next.add(id);
+    else next.delete(id);
+    setChecked(next);
+    setReviewing(null);
+  }
+
+  function toggle(id: string, on: boolean) {
+    const next = new Set(checked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setChecked(next);
+    setReviewing(null);
+  }
 
   async function confirm(supplierKey: string) {
     const g = bySupplier.get(supplierKey);
@@ -109,7 +156,7 @@ function OrderPlanning() {
       return;
     }
     const { error: e2 } = await sb.from("purchase_order_items").insert(
-      g.items.map((i) => ({ po_id: po.id, company_id: company.id, product_id: i.productId, qty: i.qty, unit_cost: i.unitCost })),
+      g.items.map((i) => ({ po_id: po.id, company_id: company.id, product_id: i.id, qty: i.qty, unit_cost: i.r.product.unit_cost })),
     );
     if (e2) {
       // 明細が入らなかった発注は残さない
@@ -118,9 +165,14 @@ function OrderPlanning() {
       setMessage(`確定に失敗しました：${e2.message}`);
       return;
     }
+    // 確定した商品だけ、直した数とチェックを外す。ほかの仕入れ先の分は残す
+    const done = new Set(g.items.map((i) => i.id));
+    setEdits(Object.fromEntries(Object.entries(edits).filter(([id]) => !done.has(id))));
+    setChecked(new Set([...checked].filter((id) => !done.has(id))));
     setSaving(null);
+    setReviewing(null);
     setMessage(`${g.name} の発注を確定しました（${g.items.length}商品）`);
-    reload();
+    reload(true);
   }
 
   return (
@@ -132,7 +184,7 @@ function OrderPlanning() {
         <Kpi label={`今週の上限${data.weekIndex ? `（${data.weekIndex}週目）` : ""}`} value={data.budget ? yen(data.cap) : "未設定"} tone="indigo" />
         <Kpi label="今週の確定済み" value={yen(data.spentThisWeek)} tone="slate" />
         <Kpi label="今週の残り" value={yen(data.remaining)} tone="emerald" />
-        <Kpi label="この画面の発注合計" value={yen(total)} tone={overBudget ? "red" : "sky"} sub={overBudget ? `上限を ${yen(data.spentThisWeek + total - data.cap)} 超えています` : `残り ${yen(Math.max(0, data.remaining - total))}`} />
+        <Kpi label="チェックした発注の合計" value={yen(total)} tone={overBudget ? "red" : "sky"} sub={overBudget ? `上限を ${yen(data.spentThisWeek + total - data.cap)} 超えています` : `残り ${yen(Math.max(0, data.remaining - total))}`} />
       </div>
 
       {/* 資金（予算に余裕があっても、お金が足りないことがあるので並べて出す） */}
@@ -182,7 +234,7 @@ function OrderPlanning() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {(["suggested", "near", "all"] as Filter[]).map((f) => (
+          {(["suggested", "unchecked", "near", "all"] as Filter[]).map((f) => (
             <button
               key={f}
               className={`btn-ghost ${filter === f && !searching ? "bg-indigo-50 text-indigo-700" : ""}`}
@@ -191,13 +243,22 @@ function OrderPlanning() {
                 setQuery("");
               }}
             >
-              {f === "suggested" ? "発注あり" : f === "near" ? "欠品が近い" : "すべて"}
+              {f === "suggested" ? "発注あり" : f === "unchecked" ? `未チェックの提案 ${unchecked.length}` : f === "near" ? "欠品が近い" : "すべて"}
             </button>
           ))}
-          <button className="btn-ghost" onClick={() => setEdits({})}>
-            推奨数に戻す
+          <button
+            className="btn-ghost"
+            onClick={() => {
+              setEdits({});
+              setReviewing(null);
+            }}
+          >
+            発注数を提案に戻す
           </button>
         </div>
+        <p className="mb-3 text-xs text-slate-500">
+          「発注する」にチェックした商品だけが発注に入ります。発注数を入れるとチェックが付き、0にすると外れます。チェックと直した数は、今日のうちは画面を開き直しても残ります。
+        </p>
         {searching && (
           <p className="mb-3 text-sm text-slate-500">
             「{query.trim()}」の検索結果 {visible.length}件（タブに関係なく全商品から探しています）。
@@ -210,23 +271,34 @@ function OrderPlanning() {
           <table className="min-w-full">
             <thead className="border-b border-slate-100">
               <tr>
+                <th className="th text-center">発注する</th>
                 <th className="th">商品</th>
                 <th className="th">セラー</th>
                 <th className="th">仕入れ先</th>
                 <th className="th text-right">日販</th>
                 <th className="th text-right">在庫</th>
                 <th className="th text-right">在庫日数</th>
-                <th className="th text-right">必要数</th>
+                <th className="th text-right">提案数</th>
                 <th className="th text-right">発注数</th>
                 <th className="th text-right">原価</th>
                 <th className="th text-right">金額</th>
               </tr>
             </thead>
             <tbody>
-              {visible.map((r) => {
-                const qty = qtyOf(r.product.id, r.plan.suggested);
+              {visible.map(({ r, qty, checked: on }) => {
+                const changed = qty !== r.plan.suggested;
                 return (
-                  <tr key={r.product.id} className={`border-b border-slate-50 ${r.plan.nearStockout ? "bg-red-50/50" : ""}`}>
+                  <tr key={r.product.id} className={`border-b border-slate-50 ${on ? "bg-indigo-50/40" : r.plan.nearStockout ? "bg-red-50/50" : ""}`}>
+                    <td className="td text-center">
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5 accent-indigo-600"
+                        aria-label={`${r.product.name || r.product.sku}を発注する`}
+                        checked={on}
+                        disabled={qty <= 0}
+                        onChange={(e) => toggle(r.product.id, e.target.checked)}
+                      />
+                    </td>
                     <td className="td">
                       {/* 末尾の容量まで読めるよう、切らずに折り返す */}
                       <div className="w-56 whitespace-normal font-medium">{r.product.name || r.product.sku}</div>
@@ -237,25 +309,25 @@ function OrderPlanning() {
                     <td className="td text-right">{r.plan.notSelling ? <span className="text-slate-400">売れていない</span> : r.plan.dailyRate.toFixed(1)}</td>
                     <td className="td text-right">{r.input.stock}</td>
                     <td className={`td text-right ${r.plan.nearStockout ? "font-medium text-red-600" : ""}`}>{r.plan.daysOfCover === null ? "-" : `${Math.floor(r.plan.daysOfCover)}日`}</td>
-                    <td className="td text-right text-slate-500">{r.plan.need}</td>
+                    <td className="td text-right text-slate-500">{r.plan.suggested}</td>
                     <td className="td text-right">
                       <input
                         type="number"
                         min={0}
                         step={r.product.case_qty}
-                        className={`input w-24 text-right ${edits[r.product.id] !== undefined ? "border-indigo-400" : ""}`}
+                        className={`input w-24 text-right ${changed ? "border-amber-400 bg-amber-50" : ""}`}
                         value={qty}
-                        onChange={(e) => setEdits({ ...edits, [r.product.id]: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                        onChange={(e) => setQty(r.product.id, Math.max(0, Math.floor(Number(e.target.value) || 0)))}
                       />
                     </td>
                     <td className="td text-right">{yen(r.product.unit_cost)}</td>
-                    <td className="td text-right">{yen(qty * r.product.unit_cost)}</td>
+                    <td className={`td text-right ${on ? "" : "text-slate-400"}`}>{yen(qty * r.product.unit_cost)}</td>
                   </tr>
                 );
               })}
               {visible.length === 0 && (
                 <tr>
-                  <td className="td text-slate-400" colSpan={10}>
+                  <td className="td text-slate-400" colSpan={11}>
                     {searching ? "見つかりませんでした" : "表示する商品がありません"}
                   </td>
                 </tr>
@@ -268,26 +340,88 @@ function OrderPlanning() {
       {/* 仕入れ先ごとの確定 */}
       <div className="card">
         <h2 className="mb-1 text-sm font-medium text-slate-500">仕入れ先ごとに確定</h2>
-        {/* 確定するのは、表に出ているかに関係なく発注数が1以上の全商品。検索やタブで隠れていても入る */}
         <p className="mb-3 text-xs text-slate-500">
-          発注数が1以上の商品はすべて入ります（検索やタブで表に出ていない商品も含みます）。
-          {hiddenOrdered > 0 && <span className="font-medium text-amber-700"> いま表に出ていない商品が{hiddenOrdered}件入っています。</span>}
+          チェックした商品だけが入ります（検索やタブで表に出ていなくても、チェックしてあれば入ります）。
+          {hiddenPicked > 0 && <span className="font-medium text-amber-700"> いま表に出ていないチェック済みの商品が{hiddenPicked}件あります。</span>}
         </p>
-        {bySupplier.size === 0 && <p className="text-sm text-slate-400">発注する商品がありません</p>}
+        {unchecked.length > 0 && (
+          <div className="mb-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            提案があるのにチェックしていない商品が <b>{unchecked.length}件</b> あります。発注しないなら、そのままで大丈夫です。
+            <button
+              className="ml-2 underline"
+              onClick={() => {
+                setFilter("unchecked");
+                setQuery("");
+              }}
+            >
+              表に出す
+            </button>
+          </div>
+        )}
+        {bySupplier.size === 0 && <p className="text-sm text-slate-400">チェックした商品がありません</p>}
         <div className="space-y-2">
           {[...bySupplier.entries()].map(([key, g]) => {
-            const amt = g.items.reduce((s, i) => s + i.qty * i.unitCost, 0);
+            const amt = g.items.reduce((s, i) => s + i.qty * i.r.product.unit_cost, 0);
+            const skipped = unchecked.filter((u) => u.supplierKey === key);
+            const open = reviewing === key;
             return (
-              <div key={key} className="flex items-center gap-4 rounded-xl bg-slate-50 px-4 py-3">
-                <div className="mr-auto">
-                  <div className="font-medium">{g.name}</div>
-                  <div className="text-xs text-slate-500">
-                    {g.items.length}商品・{yen(amt)}
+              <div key={key} className="rounded-xl bg-slate-50 px-4 py-3">
+                <div className="flex items-center gap-4">
+                  <div className="mr-auto">
+                    <div className="font-medium">{g.name}</div>
+                    <div className="text-xs text-slate-500">
+                      {g.items.length}商品・{yen(amt)}
+                    </div>
                   </div>
+                  {!open && (
+                    <button className="btn" disabled={saving !== null} onClick={() => setReviewing(key)}>
+                      確定の前に確認する
+                    </button>
+                  )}
                 </div>
-                <button className="btn" disabled={saving !== null} onClick={() => confirm(key)}>
-                  {saving === key ? "確定中…" : "発注を確定"}
-                </button>
+                {open && (
+                  <div className="mt-3 space-y-3">
+                    <table className="min-w-full bg-white text-sm">
+                      <thead className="border-b border-slate-100">
+                        <tr>
+                          <th className="th">商品</th>
+                          <th className="th text-right">提案数</th>
+                          <th className="th text-right">発注数</th>
+                          <th className="th text-right">金額</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {g.items.map((i) => {
+                          const changed = i.qty !== i.suggested;
+                          return (
+                            <tr key={i.id} className={`border-b border-slate-50 ${changed ? "bg-amber-50" : ""}`}>
+                              <td className="td whitespace-normal">
+                                {i.r.product.name || i.r.product.sku}
+                                {changed && <span className="ml-2 rounded bg-amber-200 px-1.5 py-0.5 text-xs text-amber-950">提案から変更</span>}
+                              </td>
+                              <td className="td text-right text-slate-500">{i.suggested}</td>
+                              <td className="td text-right font-medium">{i.qty}</td>
+                              <td className="td text-right">{yen(i.qty * i.r.product.unit_cost)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    {skipped.length > 0 && (
+                      <p className="text-sm text-amber-800">
+                        この仕入れ先で、提案があるのにチェックしていない商品：{skipped.map((u) => `${u.r.product.name || u.r.product.sku}（提案${u.suggested}）`).join("、")}
+                      </p>
+                    )}
+                    <div className="flex gap-2">
+                      <button className="btn" disabled={saving !== null} onClick={() => confirm(key)}>
+                        {saving === key ? "確定中…" : `この内容で確定（${g.items.length}商品・${yen(amt)}）`}
+                      </button>
+                      <button className="btn-ghost" disabled={saving !== null} onClick={() => setReviewing(null)}>
+                        戻る
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -296,6 +430,24 @@ function OrderPlanning() {
     </div>
   );
 }
+
+function readDraft(companyId: string, day: string, ids: Set<string>): OrderDraft {
+  try {
+    for (const k of staleDraftKeys(Object.keys(localStorage), companyId, day)) localStorage.removeItem(k);
+    return parseDraft(localStorage.getItem(draftKey(companyId, day)), ids);
+  } catch {
+    return { edits: {}, checked: [] };
+  }
+}
+
+function writeDraft(companyId: string, day: string, draft: OrderDraft) {
+  try {
+    localStorage.setItem(draftKey(companyId, day), JSON.stringify(draft));
+  } catch {
+    // 保存できなくても画面は使える（開き直すと消えるだけ）
+  }
+}
+
 
 const TONES = {
   indigo: "bg-indigo-50 text-indigo-700",
