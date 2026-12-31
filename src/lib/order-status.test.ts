@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countsAsStock, orderState, orderTodos } from "./order-status";
+import { orderState, orderTodos, shipProgress, stockFromItem } from "./order-status";
 import { eveningMessage, morningMessage } from "./reminders";
 
 describe("orderState", () => {
@@ -44,19 +44,34 @@ describe("orderTodos", () => {
   });
 });
 
-describe("countsAsStock（入荷済みの発注を在庫に足すか）", () => {
-  const po = { received_at: "2026-12-20T00:00:00Z" };
-  it("FBAに納品していなければ、在庫CSVを取り込んでも足す", () => {
-    expect(countsAsStock({ ...po, fba_shipped_at: null }, "2026-12-30T00:00:00Z")).toBe(true);
+describe("stockFromItem（発注の1商品のうち在庫に足す数）", () => {
+  const po = { status: "received", received_at: "2026-12-20T00:00:00Z" };
+  it("届いていなければ全部", () => {
+    expect(stockFromItem({ qty: 10, fba_shipments: [] }, { status: "confirmed", received_at: null }, "2026-12-30T00:00:00Z")).toBe(10);
   });
-  it("納品したあとは、その後に在庫CSVを取り込むまで足す", () => {
-    const shipped = { ...po, fba_shipped_at: "2026-12-25T00:00:00Z" };
-    expect(countsAsStock(shipped, "2026-12-24T00:00:00Z")).toBe(true);
-    expect(countsAsStock(shipped, "2026-12-26T00:00:00Z")).toBe(false);
+  it("分けて納品：手元の分は足し続け、納品した分はその後の在庫CSVまで足す", () => {
+    const item = {
+      qty: 10,
+      fba_shipments: [
+        { qty: 4, shipped_at: "2026-12-22T00:00:00Z" },
+        { qty: 3, shipped_at: "2026-12-26T00:00:00Z" },
+      ],
+    };
+    // 在庫CSVは12/24：1回目の4個はCSVに出ている、2回目の3個はまだ。手元3個
+    expect(stockFromItem(item, { ...po, fba_shipped_at: null }, "2026-12-24T00:00:00Z")).toBe(3 + 3);
+    expect(stockFromItem(item, { ...po, fba_shipped_at: null }, "2026-12-27T00:00:00Z")).toBe(3);
+    expect(stockFromItem(item, { ...po, fba_shipped_at: null }, undefined)).toBe(10);
   });
-  it("列がまだ無いときは今までどおり入荷日で判断", () => {
-    expect(countsAsStock(po, "2026-12-21T00:00:00Z")).toBe(false);
-    expect(countsAsStock(po, undefined)).toBe(true);
+  it("納品の表がまだ無いときは発注単位の日時で判断", () => {
+    expect(stockFromItem({ qty: 5 }, { ...po, fba_shipped_at: null }, "2026-12-30T00:00:00Z")).toBe(5);
+    expect(stockFromItem({ qty: 5 }, po, "2026-12-21T00:00:00Z")).toBe(0);
+    expect(stockFromItem({ qty: 5 }, po, undefined)).toBe(5);
+  });
+  it("納品の進み具合", () => {
+    expect(shipProgress([{ qty: 2, fba_shipments: [] }])).toBe("none");
+    expect(shipProgress([{ qty: 2, fba_shipments: [{ qty: 1, shipped_at: "x" }] }])).toBe("partial");
+    expect(shipProgress([{ qty: 2, fba_shipments: [{ qty: 2, shipped_at: "x" }] }])).toBe("all");
+    expect(shipProgress([{ qty: 2 }])).toBeNull();
   });
   it("状態の名前", () => {
     expect(orderState({ status: "received", fba_shipped_at: null })).toBe("arrived");
