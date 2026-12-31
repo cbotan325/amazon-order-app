@@ -3,20 +3,33 @@ import type { Todo } from "./reminders";
 
 export type PoStatus = "draft" | "confirmed" | "received";
 /** ordered_at は undefined＝列がまだ無い（SQL未実行）。そのときは今までどおり注文済みとみなす */
-export type PoLike = { status: PoStatus; ordered_at?: string | null };
+/** fba_shipped_at も同じ。undefined＝列がまだ無い→今までどおり「入荷済み」 */
+export type PoLike = { status: PoStatus; ordered_at?: string | null; fba_shipped_at?: string | null };
 
-export type OrderState = "pending" | "ordered" | "received";
+export type OrderState = "pending" | "ordered" | "arrived" | "received";
 
 export function orderState(o: PoLike): OrderState {
-  if (o.status === "received") return "received";
+  if (o.status === "received") return o.fba_shipped_at === null ? "arrived" : "received";
   return o.ordered_at === null ? "pending" : "ordered";
 }
 
 export const ORDER_STATE_LABEL: Record<OrderState, string> = {
   pending: "注文待ち",
   ordered: "注文済み",
-  received: "入荷済み",
+  arrived: "入荷済み・FBA未納品",
+  received: "FBA納品済み",
 };
+
+/**
+ * 入荷済みの発注を、まだ在庫に足すか。
+ * FBAに納品していなければ足す（手元にある）。納品したあとは、その後にFBA在庫CSVを取り込むまで足す
+ * （CSVの「納品中」に出るまでの間）。列がまだ無いときは入荷した日時で判断する（今までどおり）。
+ */
+export function countsAsStock(po: { received_at: string | null; fba_shipped_at?: string | null }, latestInventoryAt: string | undefined): boolean {
+  if (po.fba_shipped_at === null) return true;
+  const since = po.fba_shipped_at ?? po.received_at;
+  return !(latestInventoryAt && since && latestInventoryAt > since);
+}
 
 export type PendingOrder = { id: string; company_id: string; confirmed_at: string | null; supplier_name: string | null; items: number };
 

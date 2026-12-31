@@ -219,7 +219,10 @@ function OrderPlanning() {
           {notOrdered && <Alert tone="amber" title="今週はまだ発注していません" body={`週の始まり（${data.weekStart}）から発注確定が0件です`} />}
           {overBudget && <Alert tone="red" title="予算超過" body="今週の上限を超えています。数量を見直してください（確定はできます）" />}
           {data.missingImports.length > 0 && <Alert tone="sky" title="取り込まれていないCSVがあります" body={<Link className="underline" href="/import">{data.missingImports.join("、")}</Link>} />}
-          {near.length === 0 && !notOrdered && !overBudget && !data.cash?.shortOn && data.budget && data.missingImports.length === 0 && <p className="text-sm text-slate-500">いまのところ問題はありません。</p>}
+          {data.staleImports.length > 0 && (
+            <Alert tone="amber" title="古いCSVのまま計算しています" body={<>新しいCSVを取り込んでから発注してください：<Link className="underline" href="/import">{data.staleImports.join("、")}</Link></>} />
+          )}
+          {near.length === 0 && !notOrdered && !overBudget && !data.cash?.shortOn && data.budget && data.missingImports.length === 0 && data.staleImports.length === 0 && <p className="text-sm text-slate-500">いまのところ問題はありません。</p>}
         </div>
         {message && <p className="mt-3 text-sm text-indigo-700">{message}</p>}
       </div>

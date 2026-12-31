@@ -4,6 +4,8 @@ import { supabase } from "./supabase";
 import { budgetStatus } from "./budget";
 import { loadBudgetUses, loadCash, loadForecasts } from "./budget-data";
 import { mondayOf, planOrders, weekIndexOf, type ProductInput, type ProductPlan } from "./calc";
+import { findStaleImports } from "./import-freshness";
+import { countsAsStock } from "./order-status";
 import { latestBatches } from "./sales";
 import { cashPosition, type CashPosition } from "./cash";
 import { fetchAll, must } from "./query";
@@ -30,6 +32,7 @@ export type Planning = {
   budgetLeft: number | null; // 月の予算の残り
   cash: CashPosition | null; // 口座が未登録なら null
   missingImports: string[]; // 取込が無いセラー×種類
+  staleImports: string[]; // 取り込んだCSVが古い（セラー：種類（いつまでのデータか））
 };
 
 /** 発注提案に必要なデータを読み込んで計算する（company は RLS でも検証される） */
@@ -60,16 +63,7 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
       .limit(1)
       .then(must<Budget[]>),
     // 発注済み（未着）と、入荷済みでもまだFBA在庫CSVに出ていない可能性があるもの（直近30日）
-    fetchAll<{ product_id: string; qty: number; purchase_orders: { status: string; received_at: string | null } }>((from, to) =>
-      sb
-        .from("purchase_order_items")
-        .select("product_id, qty, purchase_orders!inner(status, received_at)")
-        .eq("company_id", companyId)
-        .in("purchase_orders.status", ["confirmed", "received"])
-        .or(`received_at.is.null,received_at.gte.${receivedSince}`, { referencedTable: "purchase_orders" })
-        .order("id")
-        .range(from, to),
-    ),
+    loadOpenOrders(companyId, receivedSince),
   ]);
 
   // セラー×種類ごとの最新の取込（過去の週をあとから取り込んでも古い販売数を使わない）
@@ -81,6 +75,7 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
       if (!latest.has(`${s.id}:${k}`)) missingImports.push(`${s.name}：${kindLabel[k]}`);
     }
   }
+  const staleImports = findStaleImports(latest, sellers, today).map((x) => `${x.sellerName}：${kindLabel[x.kind]}（${x.dataEnd}まで）`);
 
   const batchIds = [...latest.values()].map((b) => b.id);
   const [sales, inventory] = batchIds.length
@@ -117,10 +112,7 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   const onOrder = new Map<string, number>();
   for (const r of openOrders) {
     const po = r.purchase_orders;
-    if (po.status === "received") {
-      const invAt = latestInventoryAt.get(sellerOfProduct.get(r.product_id) ?? "");
-      if (invAt && po.received_at && invAt > po.received_at) continue; // もうCSVに反映済み
-    }
+    if (po.status === "received" && !countsAsStock(po, latestInventoryAt.get(sellerOfProduct.get(r.product_id) ?? ""))) continue; // もうCSVに反映済み
     onOrder.set(r.product_id, (onOrder.get(r.product_id) ?? 0) + r.qty);
   }
 
@@ -176,5 +168,29 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
     plan: plans[i],
   }));
 
-  return { today, weekStart, budget, weekIndex, cap, spentThisWeek, remaining, ordersThisWeek, rows, budgetLeft: status?.left ?? null, cash: cash && cash.balances.length > 0 ? cashPosition(cash.accounts, cash.balances, cash.payments) : null, missingImports };
+  return { today, weekStart, budget, weekIndex, cap, spentThisWeek, remaining, ordersThisWeek, rows, staleImports, budgetLeft: status?.left ?? null, cash: cash && cash.balances.length > 0 ? cashPosition(cash.accounts, cash.balances, cash.payments) : null, missingImports };
+}
+
+type OpenOrderRow = { product_id: string; qty: number; purchase_orders: { status: string; received_at: string | null; fba_shipped_at?: string | null } };
+
+/** 届いていない発注と、入荷済みでもまだ在庫に足す可能性があるもの。FBA納品の列がまだ無い（SQL未実行）ときは今までどおり読む */
+async function loadOpenOrders(companyId: string, receivedSince: string): Promise<OpenOrderRow[]> {
+  const sb = supabase();
+  const query = (withShipped: boolean) =>
+    fetchAll<OpenOrderRow>((from, to) =>
+      sb
+        .from("purchase_order_items")
+        .select(withShipped ? "product_id, qty, purchase_orders!inner(status, received_at, fba_shipped_at)" : "product_id, qty, purchase_orders!inner(status, received_at)")
+        .eq("company_id", companyId)
+        .in("purchase_orders.status", ["confirmed", "received"])
+        .or(withShipped ? `received_at.is.null,received_at.gte.${receivedSince},fba_shipped_at.is.null,fba_shipped_at.gte.${receivedSince}` : `received_at.is.null,received_at.gte.${receivedSince}`, { referencedTable: "purchase_orders" })
+        .order("id")
+        .range(from, to),
+    );
+  try {
+    return await query(true);
+  } catch (e) {
+    if (/fba_shipped_at/.test((e as Error).message)) return query(false);
+    throw e;
+  }
 }

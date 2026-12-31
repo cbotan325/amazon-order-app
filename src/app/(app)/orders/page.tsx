@@ -15,6 +15,7 @@ type Order = {
   confirmed_at: string | null;
   received_at: string | null;
   ordered_at?: string | null; // 注文待ち・注文済みのSQLを流すまでは無い
+  fba_shipped_at?: string | null; // FBA納品のSQLを流すまでは無い
   payment_method?: PaymentMethod; // 予算・資金確認のSQLを流すまでは無い
   suppliers: { name: string } | null;
   purchase_order_items: { id: string; qty: number; amount: number; products: { sku: string; name: string } | null }[];
@@ -54,6 +55,16 @@ export default function OrdersPage() {
     load();
   }
 
+  async function markShipped(id: string, shipped: boolean) {
+    const { error } = await supabase()
+      .from("purchase_orders")
+      .update({ fba_shipped_at: shipped ? new Date().toISOString() : null })
+      .eq("id", id)
+      .eq("status", "received");
+    if (error) setError(error.message);
+    load();
+  }
+
   async function markReceived(o: Order) {
     const now = new Date().toISOString();
     // 届いたなら注文は済んでいる。注文待ちのまま入荷にしたときは、注文の日時も入れる
@@ -83,7 +94,7 @@ export default function OrdersPage() {
       <h1 className="text-xl font-bold">発注・入荷</h1>
       <p className="text-xs text-slate-500">
         発注提案で「確定」しただけでは、仕入れ先には注文されていません（「注文待ち」）。仕入れ先のサイトやメールで注文したら「注文した」を押してください。注文待ちが残っていると、やることとスマホの通知でお知らせします。
-        確定した数量は、注文待ちのあいだも在庫に足して計算します（二重に提案しないため）。届いて梱包したら「入荷済みにする」を押してください（入荷後にFBA在庫CSVを取り込むまでは、引き続き在庫として数えます）。
+        確定した数量は、注文待ちのあいだも在庫に足して計算します（二重に提案しないため）。届いたら「入荷済みにする」、FBAに送ったら「FBAに納品した」を押してください。FBAに納品するまでは手元の在庫として数え続けます（納品後は、その後にFBA在庫CSVを取り込むまで数えます）。
       </p>
       {pendingCount > 0 && (
         <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">仕入れ先にまだ注文していない発注が{pendingCount}件あります。</p>
@@ -148,6 +159,18 @@ export default function OrdersPage() {
                           )}
                         </>
                       )}
+                      {o.status === "received" &&
+                        (o.fba_shipped_at === null ? (
+                          <button className="btn" onClick={() => markShipped(o.id, true)}>
+                            FBAに納品した
+                          </button>
+                        ) : (
+                          o.fba_shipped_at !== undefined && (
+                            <button className="btn-ghost text-xs text-slate-500" onClick={() => markShipped(o.id, false)}>
+                              未納品に戻す
+                            </button>
+                          )
+                        ))}
                     </td>
                   </tr>
                   {open === o.id && (
@@ -186,5 +209,6 @@ export default function OrdersPage() {
 const STATE_TONE = {
   pending: "bg-red-50 font-medium text-red-700",
   ordered: "bg-amber-50 text-amber-800",
+  arrived: "bg-sky-50 text-sky-800",
   received: "bg-emerald-50 text-emerald-700",
 } as const;

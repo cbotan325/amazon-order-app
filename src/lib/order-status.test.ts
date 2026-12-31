@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orderState, orderTodos } from "./order-status";
+import { countsAsStock, orderState, orderTodos } from "./order-status";
 import { eveningMessage, morningMessage } from "./reminders";
 
 describe("orderState", () => {
@@ -41,5 +41,26 @@ describe("orderTodos", () => {
     expect(ev?.title).toBe("仕入れ先への注文がまだです");
     expect(ev?.body).toContain("注文待ち：トライム");
     expect(eveningMessage([], today)).toBeNull();
+  });
+});
+
+describe("countsAsStock（入荷済みの発注を在庫に足すか）", () => {
+  const po = { received_at: "2026-12-20T00:00:00Z" };
+  it("FBAに納品していなければ、在庫CSVを取り込んでも足す", () => {
+    expect(countsAsStock({ ...po, fba_shipped_at: null }, "2026-12-30T00:00:00Z")).toBe(true);
+  });
+  it("納品したあとは、その後に在庫CSVを取り込むまで足す", () => {
+    const shipped = { ...po, fba_shipped_at: "2026-12-25T00:00:00Z" };
+    expect(countsAsStock(shipped, "2026-12-24T00:00:00Z")).toBe(true);
+    expect(countsAsStock(shipped, "2026-12-26T00:00:00Z")).toBe(false);
+  });
+  it("列がまだ無いときは今までどおり入荷日で判断", () => {
+    expect(countsAsStock(po, "2026-12-21T00:00:00Z")).toBe(false);
+    expect(countsAsStock(po, undefined)).toBe(true);
+  });
+  it("状態の名前", () => {
+    expect(orderState({ status: "received", fba_shipped_at: null })).toBe("arrived");
+    expect(orderState({ status: "received", fba_shipped_at: "x" })).toBe("received");
+    expect(orderState({ status: "received" })).toBe("received");
   });
 });
