@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { parseQtyText } from "@/lib/qty-input";
 import { useCompany } from "@/components/AppShell";
 import { MethodSelect } from "@/components/fields";
+import { ORDER_METHODS, type OrderMethod } from "@/lib/order-sheet";
 import { supabase } from "@/lib/supabase";
 import type { Seller, Supplier } from "@/lib/types";
 import { mainSellerFirst } from "@/lib/sellers";
@@ -39,6 +40,9 @@ export default function SettingsPage() {
     load();
   }
 
+  // 発注作業のSQLを流すまでは列が無いので出さない
+  const hasOrderCols = suppliers.length > 0 && suppliers[0].order_method !== undefined;
+
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold">仕入れ先・セラー</h1>
@@ -54,6 +58,7 @@ export default function SettingsPage() {
               <th className="th text-right">リードタイム（日）</th>
               <th className="th text-right">FBA受領（日）</th>
               <th className="th">支払い方法</th>
+              {hasOrderCols && <th className="th">注文のしかた・宛先</th>}
             </tr>
           </thead>
           <tbody>
@@ -69,6 +74,28 @@ export default function SettingsPage() {
                 <td className="td">
                   {s.payment_method ? <MethodSelect label={`${s.name}の支払い方法`} value={s.payment_method} onChange={(v) => run(supabase().from("suppliers").update({ payment_method: v }).eq("id", s.id))} /> : "-"}
                 </td>
+                {hasOrderCols && (
+                  <td className="td space-y-1">
+                    <select
+                      aria-label={`${s.name}の注文のしかた`}
+                      className="input"
+                      value={s.order_method}
+                      onChange={(e) => run(supabase().from("suppliers").update({ order_method: e.target.value as OrderMethod }).eq("id", s.id))}
+                    >
+                      {ORDER_METHODS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                    {(s.order_method === "email" || s.order_method === "fax") && (
+                      <div className="flex flex-wrap gap-1">
+                        <TextInput label={`${s.name}の注文用メールアドレス`} placeholder="注文用メールアドレス" type="email" value={s.order_email ?? ""} max={254} onSave={(v) => run(supabase().from("suppliers").update({ order_email: v || null }).eq("id", s.id))} />
+                        <TextInput label={`${s.name}の担当者`} placeholder="担当者（様は不要）" value={s.order_contact ?? ""} max={60} onSave={(v) => run(supabase().from("suppliers").update({ order_contact: v || null }).eq("id", s.id))} />
+                      </div>
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -112,6 +139,25 @@ export default function SettingsPage() {
         </form>
       </div>
     </div>
+  );
+}
+
+function TextInput({ value, onSave, label, placeholder, type = "text", max }: { value: string; onSave: (v: string) => void; label: string; placeholder: string; type?: string; max: number }) {
+  const [v, setV] = useState(value);
+  return (
+    <input
+      aria-label={label}
+      className="input w-56"
+      type={type}
+      maxLength={max}
+      placeholder={placeholder}
+      value={v}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => {
+        const t = v.trim();
+        if (t !== value) onSave(t);
+      }}
+    />
   );
 }
 

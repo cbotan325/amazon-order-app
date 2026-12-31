@@ -44,4 +44,7 @@ export const PRODUCT_COLUMNS = {
   caseQty: ["入数"],
   minOrderQty: ["最低ロット"],
   targetDays: ["目標日数"],
+  // 発注作業（仕入れ先のカート・発注書）用。列が無いCSVでは、登録済みの値を変えない
+  supplierItemCode: ["仕入れ先コード", "仕入先コード", "仕入れ先の商品コード"],
+  supplierPackQty: ["仕入れ先の入数", "仕入先の入数", "Amazon1個=仕入れ先で何個か"],
 };

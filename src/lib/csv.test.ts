@@ -53,6 +53,20 @@ describe("CSV", () => {
     const [p] = parseProducts("SKU,商品名,仕入れ先,原価(税込),入数\nA,フード,ペットワゴン,¥1,980\n".replace("¥1,980", '"¥1,980",12'));
     expect(p).toMatchObject({ sku: "A", name: "フード", supplier: "ペットワゴン", unitCost: 1980, caseQty: 12, minOrderQty: 1, targetDays: 30 });
   });
+  it("商品マスタ：仕入れ先コードと入数（先頭の0を残す、空欄は未設定と1）", () => {
+    const [a, b] = parseProducts("SKU,原価,入数,仕入れ先コード,仕入れ先の入数\nA,100,12,0451234567890,３\nB,100,,,\n");
+    expect(a).toMatchObject({ caseQty: 12, supplierItemCode: "0451234567890", supplierPackQty: 3 });
+    expect(b).toMatchObject({ caseQty: 1, supplierItemCode: null, supplierPackQty: 1 });
+  });
+  it("商品マスタ：仕入れ先コードの列が無ければ項目ごと無い（登録済みの値を消さない）", () => {
+    const [p] = parseProducts("SKU,原価,入数\nA,100,12\n");
+    expect(p).not.toHaveProperty("supplierItemCode");
+    expect(p).not.toHaveProperty("supplierPackQty");
+  });
+  it("商品マスタ：桁が壊れたコードと読めない入数は止める", () => {
+    expect(() => parseProducts("SKU,原価,仕入れ先コード\nA,100,4.54E+12\n")).toThrow("桁が壊れています");
+    for (const q of ["0", "-1", "1.5", "三"]) expect(() => parseProducts(`SKU,原価,仕入れ先の入数\nA,100,${q}\n`)).toThrow("正しくありません");
+  });
   it("Shift_JIS も読める", () => {
     // "SKU,商品名" の Shift_JIS バイト列
     const bytes = new Uint8Array([0x53, 0x4b, 0x55, 0x2c, 0x8f, 0xa4, 0x95, 0x69, 0x96, 0xbc]);
