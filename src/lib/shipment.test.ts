@@ -85,3 +85,43 @@ describe("helpers", () => {
     expect(isValidSku("AB 12")).toBe(false);
   });
 });
+
+import { boxWarnings, manifestLines, sendableByProduct, totalsByProduct, type Box, type ShipProduct } from "./shipment";
+
+const P = (id: string, pack_group: ShipProduct["pack_group"] = "normal", needs_expiry = false): ShipProduct => ({ id, sku: id.toUpperCase(), name: id, needs_expiry, pack_group });
+const products = new Map([P("a"), P("b", "heavy"), P("c", "separate"), P("d", "heavy")].map((p) => [p.id, p]));
+const box = (no: number, items: [string, number, string | null][]): Box => ({
+  id: `x${no}`,
+  box_no: no,
+  length_cm: null,
+  width_cm: null,
+  height_cm: null,
+  weight_kg: null,
+  items: items.map(([product_id, qty, expiry], k) => ({ id: `${no}-${k}`, product_id, qty, expiry })),
+});
+
+describe("箱から", () => {
+  it("箱をまたいで商品・期限ごとに合計", () => {
+    const boxes = [box(1, [["a", 12, null], ["b", 2, "2027-05-01"]]), box(2, [["a", 3, null], ["b", 1, "2027-06-01"]])];
+    expect(manifestLines(boxes, products)).toEqual([
+      { sku: "A", qty: 15, expiry: null },
+      { sku: "B", qty: 2, expiry: "2027-05-01" },
+      { sku: "B", qty: 1, expiry: "2027-06-01" },
+    ]);
+    expect(totalsByProduct(boxes).get("b")).toBe(3);
+  });
+  it("重い商品の混在・分ける商品の同梱に注意", () => {
+    expect(boxWarnings(box(1, [["b", 1, null], ["d", 1, null]]), products)).toEqual([]);
+    expect(boxWarnings(box(1, [["a", 1, null], ["b", 1, null]]), products)).toHaveLength(1);
+    expect(boxWarnings(box(1, [["a", 1, null], ["c", 1, null]]), products)).toHaveLength(1);
+    expect(boxWarnings(box(1, [["c", 1, null]]), products)).toEqual([]);
+  });
+  it("送れる数：注文待ちは除く、打ち切り・送った分を引く", () => {
+    const m = sendableByProduct([
+      { product_id: "a", qty: 10, po_item_moves: [{ kind: "received", qty: 4 }, { kind: "fba", qty: 3 }], purchase_orders: { status: "confirmed", ordered_at: "x" } },
+      { product_id: "a", qty: 5, po_item_moves: [{ kind: "cancelled", qty: 2 }], purchase_orders: { status: "received" } },
+      { product_id: "a", qty: 50, purchase_orders: { status: "confirmed", ordered_at: null } },
+    ]);
+    expect(m.get("a")).toBe(7 + 3);
+  });
+});

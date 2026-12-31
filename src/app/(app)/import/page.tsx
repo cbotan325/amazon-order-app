@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { ImportConfirm } from "@/components/ImportConfirm";
 import { CsvColumnError, MAX_CSV_BYTES, decodeCsv, parseInventory, parseSalesReport, resolveAsins, type AsinProblem } from "@/lib/csv";
-import { fetchAll } from "@/lib/query";
+import { fetchAll, isMissingColumn } from "@/lib/query";
 import { todayJst } from "@/lib/format";
 import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { addDays } from "@/lib/sales";
@@ -105,7 +105,7 @@ export default function ImportPage() {
       let problems: AsinProblem[] = [];
       let check: SkuCheck | null = null;
       if (kind === "inventory") {
-        rows = [...parseInventory(text)].map(([sku, v]) => ({ sku, fulfillable: v.fulfillable, inbound: v.inbound }));
+        rows = [...parseInventory(text)].map(([sku, v]) => ({ sku, fulfillable: v.fulfillable, inbound: v.inbound, ...(v.volume !== null ? { unit_volume: v.volume } : {}) }));
       } else {
         const report = parseSalesReport(text);
         missing = report.missing;
@@ -161,7 +161,11 @@ export default function ImportPage() {
       const table = kind === "inventory" ? "inventory_snapshots" : "sales_snapshots";
       for (let i = 0; i < rows.length; i += 500) {
         const chunk = rows.slice(i, i + 500).map((r) => ({ ...r, batch_id: batch.id, company_id: company.id, seller_id: sellerId }));
-        const { error: e2 } = await sb.from(table).insert(chunk);
+        let { error: e2 } = await sb.from(table).insert(chunk);
+        // 容積の列のSQLがまだのときは、容積なしで取り込む
+        if (e2 && isMissingColumn(e2) && /unit_volume/.test(e2.message)) {
+          ({ error: e2 } = await sb.from(table).insert(chunk.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "unit_volume")))));
+        }
         if (e2) {
           await sb.from("import_batches").delete().eq("id", batch.id); // 途中で失敗した取込は残さない
           throw new Error(e2.message);

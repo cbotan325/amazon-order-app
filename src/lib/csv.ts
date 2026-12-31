@@ -124,7 +124,7 @@ export function resolveAsins(byAsin: Map<string, Metrics>, products: { sku: stri
 }
 
 /** FBA在庫CSV → SKUごとの販売可能数と納品中の数 */
-export function parseInventory(text: string): Map<string, { fulfillable: number; inbound: number }> {
+export function parseInventory(text: string): Map<string, { fulfillable: number; inbound: number; volume: number | null }> {
   const { rows, headers } = parseRows(text);
   const skuCol = require(headers, INVENTORY_COLUMNS.sku, "SKU");
   const fulCol = pickLoose(headers, INVENTORY_COLUMNS.buyable) ?? require(headers, INVENTORY_COLUMNS.fulfillable, "販売可能数");
@@ -133,11 +133,14 @@ export function parseInventory(text: string): Map<string, { fulfillable: number;
     require(headers, INVENTORY_COLUMNS.inboundShipped, "納品中（発送済み）"),
     require(headers, INVENTORY_COLUMNS.inboundReceiving, "納品中（受領中）"),
   ];
-  const out = new Map<string, { fulfillable: number; inbound: number }>();
+  const volCol = pickLoose(headers, INVENTORY_COLUMNS.volume);
+  const out = new Map<string, { fulfillable: number; inbound: number; volume: number | null }>();
   for (const r of rows) {
     const sku = (r[skuCol] ?? "").trim();
     if (!sku) continue;
-    const prev = out.get(sku) ?? { fulfillable: 0, inbound: 0 };
+    const prev = out.get(sku) ?? { fulfillable: 0, inbound: 0, volume: null };
+    const vol = volCol ? Number((r[volCol] ?? "").replace(/,/g, "").trim()) : NaN;
+    if (prev.volume === null && Number.isFinite(vol) && vol > 0) prev.volume = vol;
     prev.fulfillable += Math.max(0, toInt(r[fulCol]) ?? 0);
     for (const c of inboundCols) prev.inbound += Math.max(0, toInt(r[c]) ?? 0);
     out.set(sku, prev);

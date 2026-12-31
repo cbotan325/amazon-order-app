@@ -29,6 +29,7 @@ export function useCompany(): Ctx {
 const NAV = [
   { href: "/", label: "発注提案" },
   { href: "/orders", label: "発注・入荷" },
+  { href: "/shipments", label: "FBA納品" },
   { href: "/import", label: "CSV取込" },
   { href: "/products", label: "商品" },
   { href: "/settings", label: "仕入れ先・セラー" },

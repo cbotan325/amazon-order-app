@@ -124,3 +124,62 @@ export function looksHeavy(name: string): boolean {
   const kg = weightFromName(name);
   return kg != null && kg >= HEAVY_KG;
 }
+
+// ---- 箱ごとの記録から ----------------------------------------------------
+
+export type ShipProduct = { id: string; sku: string; name: string; needs_expiry: boolean; pack_group: PackGroup };
+export type BoxItem = { id: string; product_id: string; qty: number; expiry: string | null };
+export type Box = { id: string; box_no: number; length_cm: number | null; width_cm: number | null; height_cm: number | null; weight_kg: number | null; items: BoxItem[] };
+
+/** 箱の中身を商品・期限ごとに合計して、ファイルの行にする（SKU順） */
+export function manifestLines(boxes: Box[], products: Map<string, ShipProduct>): ManifestLine[] {
+  const sum = new Map<string, ManifestLine>();
+  for (const b of boxes)
+    for (const it of b.items) {
+      const p = products.get(it.product_id);
+      if (!p) continue;
+      const key = `${p.sku}\t${it.expiry ?? ""}`;
+      const cur = sum.get(key) ?? { sku: p.sku, qty: 0, expiry: it.expiry };
+      cur.qty += it.qty;
+      sum.set(key, cur);
+    }
+  return [...sum.values()].sort((a, b) => (a.sku === b.sku ? (a.expiry ?? "").localeCompare(b.expiry ?? "") : a.sku < b.sku ? -1 : 1));
+}
+
+/** 商品ごとの合計（期限は分けない） */
+export function totalsByProduct(boxes: Box[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const b of boxes) for (const it of b.items) m.set(it.product_id, (m.get(it.product_id) ?? 0) + it.qty);
+  return m;
+}
+
+/** 箱を閉じる前の注意：重い商品とほかの商品、「ほかと分けて」の商品とほかの商品が同じ箱にある */
+export function boxWarnings(box: Box, products: Map<string, ShipProduct>): string[] {
+  const ps = [...new Set(box.items.map((i) => i.product_id))].map((id) => products.get(id)).filter((p): p is ShipProduct => !!p);
+  const out: string[] = [];
+  const heavy = ps.filter((p) => p.pack_group === "heavy");
+  if (heavy.length > 0 && heavy.length < ps.length) out.push("重い商品と、重くない商品が同じ箱に入っています。重い商品は重い商品だけで梱包してください。");
+  const sep = ps.filter((p) => p.pack_group === "separate");
+  if (sep.length > 0 && ps.length > 1) out.push(`「ほかと分けて梱包」の商品（${sep.map((p) => p.name || p.sku).join("、")}）が、ほかの商品と同じ箱に入っています。`);
+  return out;
+}
+
+/**
+ * 送れる数（商品ごと）＝ 仕入れ先に注文済みの発注の「まだ届いていない数＋手元の数」。
+ * 「届いた」は押さなくてよいので、届いていない分も含める（注文待ちの発注は含めない）。
+ */
+export function sendableByProduct(
+  items: { product_id: string; qty: number; po_item_moves?: { kind: string; qty: number }[]; purchase_orders: { status: string; ordered_at?: string | null } }[],
+): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const i of items) {
+    const po = i.purchase_orders;
+    if (po.status !== "confirmed" && po.status !== "received") continue;
+    if (po.status === "confirmed" && po.ordered_at === null) continue;
+    const moves = i.po_item_moves ?? [];
+    const sum = (k: string[]) => moves.filter((x) => k.includes(x.kind)).reduce((n, x) => n + x.qty, 0);
+    const n = Math.max(0, i.qty - sum(["cancelled"]) - sum(["fba", "store"]));
+    m.set(i.product_id, (m.get(i.product_id) ?? 0) + n);
+  }
+  return m;
+}
