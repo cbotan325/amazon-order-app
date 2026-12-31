@@ -90,6 +90,10 @@ export function TodoCard() {
                       <button className="btn-ghost bg-white" disabled={saving !== null} onClick={() => toggle(t)}>
                         {saving === t.key ? "保存中…" : t.state === "done" ? "取り消す" : "やった"}
                       </button>
+                    ) : t.order ? (
+                      <Link className="btn-ghost bg-white" href="/orders">
+                        発注・入荷を開く
+                      </Link>
                     ) : (
                       t.state !== "done" && (
                         <Link className="btn-ghost bg-white" href="/import">

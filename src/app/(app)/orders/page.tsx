@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { MethodSelect } from "@/components/fields";
 import { yen } from "@/lib/format";
+import { ORDER_STATE_LABEL, orderState } from "@/lib/order-status";
 import { supabase } from "@/lib/supabase";
 import type { PaymentMethod } from "@/lib/types";
 
@@ -13,6 +14,7 @@ type Order = {
   status: "draft" | "confirmed" | "received";
   confirmed_at: string | null;
   received_at: string | null;
+  ordered_at?: string | null; // 注文待ち・注文済みのSQLを流すまでは無い
   payment_method?: PaymentMethod; // 予算・資金確認のSQLを流すまでは無い
   suppliers: { name: string } | null;
   purchase_order_items: { id: string; qty: number; amount: number; products: { sku: string; name: string } | null }[];
@@ -42,8 +44,21 @@ export default function OrdersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [company.id]);
 
-  async function markReceived(id: string) {
-    const { error } = await supabase().from("purchase_orders").update({ status: "received", received_at: new Date().toISOString() }).eq("id", id);
+  async function markOrdered(id: string, ordered: boolean) {
+    const { error } = await supabase()
+      .from("purchase_orders")
+      .update({ ordered_at: ordered ? new Date().toISOString() : null })
+      .eq("id", id)
+      .eq("status", "confirmed");
+    if (error) setError(error.message);
+    load();
+  }
+
+  async function markReceived(o: Order) {
+    const now = new Date().toISOString();
+    // 届いたなら注文は済んでいる。注文待ちのまま入荷にしたときは、注文の日時も入れる
+    const patch = o.ordered_at === null ? { status: "received", received_at: now, ordered_at: now } : { status: "received", received_at: now };
+    const { error } = await supabase().from("purchase_orders").update(patch).eq("id", o.id);
     if (error) setError(error.message);
     load();
   }
@@ -61,10 +76,18 @@ export default function OrdersPage() {
     load();
   }
 
+  const pendingCount = orders.filter((o) => orderState(o) === "pending").length;
+
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold">発注・入荷</h1>
-      <p className="text-xs text-slate-500">「発注済み」の数量は在庫に足して計算されます。届いて梱包したら「入荷済みにする」を押してください（入荷後にFBA在庫CSVを取り込むまでは、引き続き在庫として数えます）。</p>
+      <p className="text-xs text-slate-500">
+        発注提案で「確定」しただけでは、仕入れ先には注文されていません（「注文待ち」）。仕入れ先のサイトやメールで注文したら「注文した」を押してください。注文待ちが残っていると、やることとスマホの通知でお知らせします。
+        確定した数量は、注文待ちのあいだも在庫に足して計算します（二重に提案しないため）。届いて梱包したら「入荷済みにする」を押してください（入荷後にFBA在庫CSVを取り込むまでは、引き続き在庫として数えます）。
+      </p>
+      {pendingCount > 0 && (
+        <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">仕入れ先にまだ注文していない発注が{pendingCount}件あります。</p>
+      )}
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="card overflow-x-auto">
         <table className="min-w-full">
@@ -95,16 +118,23 @@ export default function OrdersPage() {
                       {o.payment_method ? <MethodSelect label="支払い方法" value={o.payment_method} onChange={(v) => setMethod(o.id, v)} /> : "-"}
                     </td>
                     <td className="td">
-                      {o.status === "received" ? (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">入荷済み</span>
-                      ) : (
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">発注済み</span>
-                      )}
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${STATE_TONE[orderState(o)]}`}>{ORDER_STATE_LABEL[orderState(o)]}</span>
                     </td>
                     <td className="td space-x-2 text-right" onClick={(e) => e.stopPropagation()}>
                       {o.status === "confirmed" && (
                         <>
-                          <button className="btn-ghost" onClick={() => markReceived(o.id)}>
+                          {o.ordered_at === null ? (
+                            <button className="btn" onClick={() => markOrdered(o.id, true)}>
+                              注文した
+                            </button>
+                          ) : (
+                            o.ordered_at !== undefined && (
+                              <button className="btn-ghost text-xs text-slate-500" onClick={() => markOrdered(o.id, false)}>
+                                注文待ちに戻す
+                              </button>
+                            )
+                          )}
+                          <button className="btn-ghost" onClick={() => markReceived(o)}>
                             入荷済みにする
                           </button>
                           {pendingCancel === o.id ? (
@@ -152,3 +182,9 @@ export default function OrdersPage() {
     </div>
   );
 }
+
+const STATE_TONE = {
+  pending: "bg-red-50 font-medium text-red-700",
+  ordered: "bg-amber-50 text-amber-800",
+  received: "bg-emerald-50 text-emerald-700",
+} as const;
