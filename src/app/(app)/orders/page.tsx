@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useCompany } from "@/components/AppShell";
 import { MethodSelect } from "@/components/fields";
 import { yen } from "@/lib/format";
-import { ORDER_STATE_LABEL, orderState, shipProgress, type OrderState } from "@/lib/order-status";
+import { itemCounts, MOVE_LABEL, ORDER_STATE_LABEL, orderState, poState, type Move, type MoveKind } from "@/lib/order-status";
 import { parseQtyText } from "@/lib/qty-input";
 import { supabase } from "@/lib/supabase";
 import type { PaymentMethod } from "@/lib/types";
@@ -26,19 +26,11 @@ type Item = {
   qty: number;
   amount: number;
   products: { sku: string; name: string } | null;
-  fba_shipments?: { id: string; qty: number; shipped_at: string }[]; // 納品の表のSQLを流すまでは無い
+  po_item_moves?: (Move & { id: string })[]; // 入荷・納品の記録の表のSQLを流すまでは無い
 };
 
-const shippedOf = (i: Item) => (i.fba_shipments ?? []).reduce((n, x) => n + x.qty, 0);
-
-/** 入荷済みは、商品ごとの納品の記録から「未納品・一部・全部」を出す（記録の表が無ければ発注単位の日時） */
-function stateOf(o: Order): OrderState {
-  if (o.status === "received") {
-    const p = shipProgress(o.purchase_order_items);
-    if (p) return p === "all" ? "received" : p === "partial" ? "partial" : "arrived";
-  }
-  return orderState(o);
-}
+const hasMoves = (o: Order) => o.purchase_order_items.length > 0 && o.purchase_order_items.every((i) => i.po_item_moves);
+const anyMoves = (o: Order) => o.purchase_order_items.some((i) => (i.po_item_moves ?? []).length > 0);
 
 export default function OrdersPage() {
   const { company } = useCompany();
@@ -55,26 +47,27 @@ export default function OrdersPage() {
         .eq("company_id", company.id)
         .order("confirmed_at", { ascending: false })
         .limit(50);
-    let res = await query("id, qty, amount, products(sku, name), fba_shipments(id, qty, shipped_at)");
-    // 納品の表のSQLがまだのときは、今までどおり読む
-    if (res.error && /fba_shipments/.test(res.error.message)) res = await query("id, qty, amount, products(sku, name)");
+    let res = await query("id, qty, amount, products(sku, name), po_item_moves(id, kind, qty, moved_at)");
+    // 入荷・納品の記録の表のSQLがまだのときは、今までどおり読む
+    if (res.error && /po_item_moves/.test(res.error.message)) res = await query("id, qty, amount, products(sku, name)");
     if (res.error) setError(res.error.message);
     setOrders((res.data as unknown as Order[]) ?? []);
   }
 
-  /** 納品した数を記録する。entries＝[商品の行, 個数] */
-  async function ship(entries: [string, number][]) {
-    const rows = entries.filter(([, n]) => n > 0).map(([po_item_id, qty]) => ({ company_id: company.id, po_item_id, qty }));
+  /** 入荷・納品の記録を足す。entries＝[商品の行, 個数]（0個は飛ばす）。発注の状態はDBが記録から入れ直す */
+  async function addMoves(kind: MoveKind, entries: [string, number][]) {
+    const rows = entries.filter(([, n]) => n > 0).map(([po_item_id, qty]) => ({ company_id: company.id, po_item_id, kind, qty }));
     if (rows.length === 0) return;
     setError(null);
-    const { error } = await supabase().from("fba_shipments").insert(rows);
-    if (error) setError(`納品を記録できませんでした：${error.message}`);
+    const { error } = await supabase().from("po_item_moves").insert(rows);
+    if (error) setError(`記録できませんでした：${error.message}`);
     load();
   }
 
-  async function unship(shipmentId: string) {
-    const { error } = await supabase().from("fba_shipments").delete().eq("id", shipmentId);
-    if (error) setError(error.message);
+  async function removeMove(id: string) {
+    setError(null);
+    const { error } = await supabase().from("po_item_moves").delete().eq("id", id);
+    if (error) setError(`取り消せませんでした：${error.message}`);
     load();
   }
 
@@ -107,6 +100,10 @@ export default function OrdersPage() {
   async function markReceived(o: Order) {
     const now = new Date().toISOString();
     // 届いたなら注文は済んでいる。注文待ちのまま入荷にしたときは、注文の日時も入れる
+    if (hasMoves(o)) {
+      if (o.ordered_at === null) await supabase().from("purchase_orders").update({ ordered_at: now }).eq("id", o.id);
+      return addMoves("received", o.purchase_order_items.map((i) => [i.id, itemCounts(i).notArrived]));
+    }
     const patch = o.ordered_at === null ? { status: "received", received_at: now, ordered_at: now } : { status: "received", received_at: now };
     const { error } = await supabase().from("purchase_orders").update(patch).eq("id", o.id);
     if (error) setError(error.message);
@@ -127,16 +124,17 @@ export default function OrdersPage() {
   }
 
   const pendingCount = orders.filter((o) => orderState(o) === "pending").length;
-  const unshippedCount = orders.filter((o) => ["arrived", "partial"].includes(stateOf(o))).length;
+  const unshippedCount = orders.filter((o) => ["arrived", "partial"].includes(poState(o))).length;
 
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-bold">発注・入荷</h1>
       <p className="text-xs text-slate-500">
         発注提案で「確定」しただけでは、仕入れ先には注文されていません（「注文待ち」）。仕入れ先のサイトやメールで注文したら「注文した」を押してください。注文待ちが残っていると、やることとスマホの通知でお知らせします。
-        確定した数量は、注文待ちのあいだも在庫に足して計算します（二重に提案しないため）。届いたら「入荷済みにする」を押してください。FBAに送ったら、全部なら「残りを全部納品した」、一部なら行を開いて商品ごとに送った数を入れます。手元に残っている数は在庫として数え続けます（送った分は、その後にFBA在庫CSVを取り込むまで数えます）。
+        確定した数量は、注文待ちのあいだも在庫に足して計算します（二重に提案しないため）。届いたら「全部届いた」、FBAに送ったら「残りを全部FBAに送った」を押します。分かれて届いた・分けて送った・店舗に回した・残りは届かない、のときは「分けて記録」から商品ごとに個数を入れます。
+        まだ届いていない数と手元の数は在庫として数え続けます。FBAに送った分は、その後にFBA在庫CSVを取り込むまで数えます。店舗に回した分と届かない分は数えません。
       </p>
-      {unshippedCount > 0 && <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">入荷済みで、まだFBAに納品し終えていない発注が{unshippedCount}件あります。手元の分は在庫として数えています。</p>}
+      {unshippedCount > 0 && <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">届いたあと、まだ手元に残っている発注が{unshippedCount}件あります。手元の分は在庫として数えています。</p>}
       {pendingCount > 0 && (
         <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900">仕入れ先にまだ注文していない発注が{pendingCount}件あります。</p>
       )}
@@ -170,7 +168,7 @@ export default function OrdersPage() {
                       {o.payment_method ? <MethodSelect label="支払い方法" value={o.payment_method} onChange={(v) => setMethod(o.id, v)} /> : "-"}
                     </td>
                     <td className="td">
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${STATE_TONE[stateOf(o)]}`}>{ORDER_STATE_LABEL[stateOf(o)]}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${STATE_TONE[poState(o)]}`}>{ORDER_STATE_LABEL[poState(o)]}</span>
                     </td>
                     <td className="td space-x-2 text-right" onClick={(e) => e.stopPropagation()}>
                       {o.status === "confirmed" && (
@@ -187,9 +185,14 @@ export default function OrdersPage() {
                             )
                           )}
                           <button className="btn-ghost" onClick={() => markReceived(o)}>
-                            入荷済みにする
+                            {hasMoves(o) ? (anyMoves(o) ? "残りが全部届いた" : "全部届いた") : "入荷済みにする"}
                           </button>
-                          {pendingCancel === o.id ? (
+                          {hasMoves(o) && (
+                            <button className="btn-ghost" onClick={() => setOpen(o.id)}>
+                              分けて記録
+                            </button>
+                          )}
+                          {anyMoves(o) ? null : pendingCancel === o.id ? (
                             <button className="btn-ghost text-red-600" onClick={() => cancel(o.id)}>
                               本当に取り消す
                             </button>
@@ -201,14 +204,14 @@ export default function OrdersPage() {
                         </>
                       )}
                       {o.status === "received" &&
-                        (shipProgress(o.purchase_order_items) !== null ? (
-                          shipProgress(o.purchase_order_items) !== "all" && (
+                        (hasMoves(o) ? (
+                          poState(o) !== "received" && (
                             <>
                               <button className="btn-ghost" onClick={() => setOpen(o.id)}>
-                                分けて納品
+                                分けて記録
                               </button>
-                              <button className="btn" onClick={() => ship(o.purchase_order_items.map((i) => [i.id, i.qty - shippedOf(i)]))}>
-                                残りを全部納品した
+                              <button className="btn" onClick={() => addMoves("fba", o.purchase_order_items.map((i) => [i.id, itemCounts(i).inHand]))}>
+                                残りを全部FBAに送った
                               </button>
                             </>
                           )
@@ -237,7 +240,7 @@ export default function OrdersPage() {
                                 <span>{i.qty}個</span>
                                 <span className="w-28 text-right">{yen(i.amount)}</span>
                               </div>
-                              {o.status === "received" && i.fba_shipments && <ShipLine item={i} onShip={(n) => ship([[i.id, n]])} onUnship={unship} />}
+                              {i.po_item_moves && <MoveLine item={i} onAdd={(kind, n) => addMoves(kind, [[i.id, n]])} onRemove={removeMove} />}
                             </li>
                           ))}
                         </ul>
@@ -266,44 +269,77 @@ const STATE_TONE = {
   ordered: "bg-amber-50 text-amber-800",
   arrived: "bg-sky-50 text-sky-800",
   partial: "bg-sky-50 text-sky-800",
+  partArrived: "bg-amber-50 font-medium text-amber-800",
   received: "bg-emerald-50 text-emerald-700",
 } as const;
 
-/** 入荷済みの1商品：手元の数と、今回FBAに送った数の入力。送った記録は取り消せる */
-function ShipLine({ item, onShip, onUnship }: { item: Item; onShip: (n: number) => void; onUnship: (id: string) => void }) {
-  const left = item.qty - shippedOf(item);
-  const [text, setText] = useState(String(left));
-  const n = Number(text || 0);
+/** 1商品の数（発注・届いた・送った・手元）と、分かれたときの記録の入力。記録は1件ずつ取り消せる */
+function MoveLine({ item, onAdd, onRemove }: { item: Item; onAdd: (kind: MoveKind, n: number) => void; onRemove: (id: string) => void }) {
+  const c = itemCounts(item);
+  // 何を記録できるか：まだ届いていなければ「届いた／届かない」、手元にあれば「FBA／店舗」
+  const kinds: MoveKind[] = [...(c.notArrived > 0 ? (["received"] as const) : []), ...(c.inHand > 0 ? (["fba", "store"] as const) : []), ...(c.notArrived > 0 ? (["cancelled"] as const) : [])];
+  const [kind, setKind] = useState<MoveKind | "">("");
+  const [text, setText] = useState("");
+  const k = kind && kinds.includes(kind) ? kind : (kinds[0] ?? "");
+  const max = k === "received" || k === "cancelled" ? c.notArrived : c.inHand;
+  const n = text === "" ? max : Number(text);
   return (
-    <div className="ml-44 flex flex-wrap items-center gap-3 text-xs text-slate-600">
-      <span>
-        FBAに納品済み {shippedOf(item)}個・<b className={left > 0 ? "text-sky-800" : ""}>手元 {left}個</b>
-      </span>
-      {left > 0 && (
-        <>
+    <div className="ml-44 space-y-1 text-xs text-slate-600">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span>届いた {c.received}個</span>
+        {c.notArrived > 0 && <b className="text-amber-800">まだ届いていない {c.notArrived}個</b>}
+        {c.cancelled > 0 && <span>届かない（打ち切り） {c.cancelled}個</span>}
+        <span>FBAに送った {c.fba}個</span>
+        {c.store > 0 && <span>店舗に回した {c.store}個</span>}
+        <b className={c.inHand > 0 ? "text-sky-800" : ""}>手元 {c.inHand}個</b>
+      </div>
+      {k && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select className="input py-1" aria-label="記録する内容" value={k} onChange={(e) => setKind(e.target.value as MoveKind)}>
+            {kinds.map((x) => (
+              <option key={x} value={x}>
+                {MOVE_LABEL[x]}
+              </option>
+            ))}
+          </select>
           <input
             className="input w-20 py-1 text-right"
             inputMode="numeric"
-            aria-label="今回FBAに送った数"
+            aria-label="個数"
+            placeholder={String(max)}
             value={text}
             onChange={(e) => {
               const v = parseQtyText(e.target.value);
               if (v !== null) setText(v);
             }}
           />
-          <button className="btn-ghost bg-white" disabled={n <= 0 || n > left} onClick={() => onShip(n)}>
-            {n > left ? `手元は${left}個までです` : "この数を納品した"}
+          <span>個</span>
+          <button
+            className="btn-ghost bg-white"
+            disabled={n <= 0 || n > max}
+            onClick={() => {
+              onAdd(k, n);
+              setText("");
+            }}
+          >
+            {n > max ? `${max}個までです` : "記録する"}
           </button>
-        </>
+        </div>
       )}
-      {(item.fba_shipments ?? []).map((x) => (
-        <span key={x.id} className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200">
-          {new Date(x.shipped_at).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric" })} {x.qty}個
-          <button className="ml-1 text-slate-400 underline" onClick={() => onUnship(x.id)}>
-            取消
-          </button>
-        </span>
-      ))}
+      {(item.po_item_moves ?? []).length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {[...(item.po_item_moves ?? [])]
+            .sort((a, b) => a.moved_at.localeCompare(b.moved_at))
+            .map((m) => (
+              <span key={m.id} className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200">
+                {new Date(m.moved_at).toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric" })} {MOVE_LABEL[m.kind]} {m.qty}個
+                <button className="ml-1 text-slate-400 underline" onClick={() => onRemove(m.id)}>
+                  取消
+                </button>
+              </span>
+            ))}
+        </div>
+      )}
     </div>
   );
 }

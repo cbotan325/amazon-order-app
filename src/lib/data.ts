@@ -5,7 +5,7 @@ import { budgetStatus } from "./budget";
 import { loadBudgetUses, loadCash, loadForecasts } from "./budget-data";
 import { mondayOf, planOrders, weekIndexOf, type ProductInput, type ProductPlan } from "./calc";
 import { findStaleImports } from "./import-freshness";
-import { stockFromItem, type Shipment } from "./order-status";
+import { stockFromItem, type Move } from "./order-status";
 import { latestBatches } from "./sales";
 import { cashPosition, type CashPosition } from "./cash";
 import { fetchAll, must } from "./query";
@@ -171,7 +171,7 @@ export async function loadPlanning(companyId: string, today: string): Promise<Pl
   return { today, weekStart, budget, weekIndex, cap, spentThisWeek, remaining, ordersThisWeek, rows, staleImports, budgetLeft: status?.left ?? null, cash: cash && cash.balances.length > 0 ? cashPosition(cash.accounts, cash.balances, cash.payments) : null, missingImports };
 }
 
-type OpenOrderRow = { product_id: string; qty: number; fba_shipments?: Shipment[]; purchase_orders: { status: string; received_at: string | null; fba_shipped_at?: string | null } };
+type OpenOrderRow = { product_id: string; qty: number; po_item_moves?: Move[]; purchase_orders: { status: string; received_at: string | null; fba_shipped_at?: string | null } };
 
 /** 届いていない発注と、入荷済みでもまだ在庫に足す可能性があるもの（全部納品し終えていない発注は古くても読む）。FBA納品のSQLがまだのときは今までどおり読む */
 async function loadOpenOrders(companyId: string, receivedSince: string): Promise<OpenOrderRow[]> {
@@ -180,7 +180,7 @@ async function loadOpenOrders(companyId: string, receivedSince: string): Promise
     fetchAll<OpenOrderRow>((from, to) =>
       sb
         .from("purchase_order_items")
-        .select(withShipped ? "product_id, qty, fba_shipments(qty, shipped_at), purchase_orders!inner(status, received_at, fba_shipped_at)" : "product_id, qty, purchase_orders!inner(status, received_at)")
+        .select(withShipped ? "product_id, qty, po_item_moves(kind, qty, moved_at), purchase_orders!inner(status, received_at, fba_shipped_at)" : "product_id, qty, purchase_orders!inner(status, received_at)")
         .eq("company_id", companyId)
         .in("purchase_orders.status", ["confirmed", "received"])
         .or(withShipped ? `received_at.is.null,received_at.gte.${receivedSince},fba_shipped_at.is.null,fba_shipped_at.gte.${receivedSince}` : `received_at.is.null,received_at.gte.${receivedSince}`, { referencedTable: "purchase_orders" })
@@ -191,7 +191,7 @@ async function loadOpenOrders(companyId: string, receivedSince: string): Promise
     return await query(true);
   } catch (e) {
     // 納品の表・列のSQLがまだのとき
-    if (/fba_shipments|fba_shipped_at/.test((e as Error).message)) return query(false);
+    if (/po_item_moves|fba_shipped_at/.test((e as Error).message)) return query(false);
     throw e;
   }
 }
