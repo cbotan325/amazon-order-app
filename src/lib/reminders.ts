@@ -20,6 +20,8 @@ export type Todo = {
   detail: string;
   // 手でチェックする作業だけ
   manual?: { taskId: string; dueDate: string; dueTime: string };
+  // 仕入れ先への注文待ち（発注・入荷の画面で「注文した」を押すと消える）
+  order?: { poId: string };
 };
 
 export const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -144,8 +146,10 @@ const at = (name: string | null) => (name ? `（${cut(name, 16)}）` : "");
 export function morningMessage(todos: Todo[], reports: Report[]): PushMessage | null {
   const missed = todos.filter((t) => t.state === "missed" && t.manual);
   const soon = todos.filter((t) => t.state === "planned" && t.manual && t.manual.dueTime < "12:00");
-  const csv = todos.filter((t) => t.state !== "done" && !t.manual);
+  const csv = todos.filter((t) => t.state !== "done" && !t.manual && !t.order);
+  const orders = todos.filter((t) => t.order);
   const lines = [
+    ...orders.map((t) => `${t.state === "missed" ? "注文していない" : "注文待ち"}：${t.title.replace("仕入れ先に注文する：", "")}（${t.when}・${t.detail}）`),
     ...missed.map((t) => `やっていない：${t.when} ${t.title}${at(t.sellerName)}`),
     ...soon.map((t) => `${t.when}：${t.title}${at(t.sellerName)}`),
   ];
@@ -159,13 +163,18 @@ export function morningMessage(todos: Todo[], reports: Report[]): PushMessage | 
     if (r.down.length > 0) lines.push(`下がった商品：${r.down.map((d) => `${cut(d.name, 18)}${d.reason ? `［${d.reason}］` : ""}`).join("、")}`);
   }
   if (lines.length === 0) return null;
-  const n = missed.length + soon.length + csv.length;
+  const n = orders.length + missed.length + soon.length + csv.length;
   return { title: n > 0 ? `やることが${n}件あります` : "売上の報告", body: cut(lines.join("\n"), 900) };
 }
 
-/** 平日の夜の通知。今日の夜の作業が済んでいれば null（送らない）。 */
+/** 平日の夜の通知。今日の夜の作業と仕入れ先への注文が済んでいれば null（送らない）。 */
 export function eveningMessage(todos: Todo[], today: string): PushMessage | null {
   const left = todos.filter((t) => t.state !== "done" && t.manual && t.manual.dueDate === today && t.manual.dueTime >= EVENING_FROM);
-  if (left.length === 0) return null;
-  return { title: "今夜の作業がまだです", body: cut(left.map((t) => `${t.when} ${t.title}${at(t.sellerName)}`).join("\n"), 900) };
+  const orders = todos.filter((t) => t.order);
+  if (left.length === 0 && orders.length === 0) return null;
+  const lines = [
+    ...orders.map((t) => `注文待ち：${t.title.replace("仕入れ先に注文する：", "")}（${t.when}・${t.detail}）`),
+    ...left.map((t) => `${t.when} ${t.title}${at(t.sellerName)}`),
+  ];
+  return { title: left.length === 0 ? "仕入れ先への注文がまだです" : "今夜の作業がまだです", body: cut(lines.join("\n"), 900) };
 }

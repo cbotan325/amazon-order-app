@@ -172,7 +172,7 @@ function OrderPlanning() {
     setChecked(new Set([...checked].filter((id) => !done.has(id))));
     setSaving(null);
     setReviewing(null);
-    setMessage(`${g.name} の発注を確定しました（${g.items.length}商品）`);
+    setMessage(`${g.name} の発注を確定しました（${g.items.length}商品）。まだ仕入れ先には注文されていません。注文したら「発注・入荷」で「注文した」を押してください。`);
     reload(true);
   }
 

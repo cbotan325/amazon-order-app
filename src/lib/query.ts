@@ -19,3 +19,8 @@ export async function fetchAll<T>(page: (from: number, to: number) => PromiseLik
 export function isMissingTable(error: { code?: string } | null): boolean {
   return error?.code === "PGRST205" || error?.code === "42P01";
 }
+
+/** 新しい列のSQLをまだ流していないときのエラーか */
+export function isMissingColumn(error: { code?: string } | null): boolean {
+  return error?.code === "42703" || error?.code === "PGRST204";
+}
