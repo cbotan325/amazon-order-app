@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { parseQtyText } from "@/lib/qty-input";
 import { useCompany } from "@/components/AppShell";
 import { MethodSelect } from "@/components/fields";
 import { ORDER_METHODS, type OrderMethod } from "@/lib/order-sheet";
@@ -13,7 +14,7 @@ export default function SettingsPage() {
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [sellerName, setSellerName] = useState("");
-  const [supplier, setSupplier] = useState({ name: "", lead: 4, fba: 5 });
+  const [supplier, setSupplier] = useState({ name: "", lead: "4", fba: "5" });
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
@@ -104,14 +105,14 @@ export default function SettingsPage() {
           onSubmit={(e) => {
             e.preventDefault();
             if (!supplier.name.trim()) return;
-            run(supabase().from("suppliers").insert({ company_id: company.id, name: supplier.name.trim(), lead_time_days: supplier.lead, fba_receive_days: supplier.fba }));
-            setSupplier({ name: "", lead: 4, fba: 5 });
+            run(supabase().from("suppliers").insert({ company_id: company.id, name: supplier.name.trim(), lead_time_days: Math.min(120, Number(supplier.lead || 4)), fba_receive_days: Math.min(60, Number(supplier.fba || 5)) }));
+            setSupplier({ name: "", lead: "4", fba: "5" });
           }}
         >
           <input className="input" placeholder="仕入れ先名" value={supplier.name} onChange={(e) => setSupplier({ ...supplier, name: e.target.value })} />
-          <input className="input w-24" type="number" min={0} max={120} value={supplier.lead} onChange={(e) => setSupplier({ ...supplier, lead: Number(e.target.value) })} />
+          <input className="input w-24 text-right" inputMode="numeric" aria-label="リードタイム（日）" value={supplier.lead} onChange={(e) => { const t = parseQtyText(e.target.value); if (t !== null) setSupplier({ ...supplier, lead: t }); }} />
           <span className="text-xs text-slate-500">日＋FBA受領</span>
-          <input className="input w-20" type="number" min={0} max={60} value={supplier.fba} onChange={(e) => setSupplier({ ...supplier, fba: Number(e.target.value) })} />
+          <input className="input w-20 text-right" inputMode="numeric" aria-label="FBA受領（日）" value={supplier.fba} onChange={(e) => { const t = parseQtyText(e.target.value); if (t !== null) setSupplier({ ...supplier, fba: t }); }} />
           <span className="text-xs text-slate-500">日</span>
           <button className="btn">追加</button>
         </form>
