@@ -70,9 +70,12 @@ export default function OrdersPage() {
    */
   async function recordOut(o: Order, kind: "fba" | "store", entries: [Item, number][]) {
     const recorded = (i: Item, k: MoveKind[]) => (i.po_item_moves ?? []).filter((m) => k.includes(m.kind)).reduce((n, m) => n + m.qty, 0);
-    const arrivals: [string, number][] = entries.map(([i, n]) => {
+    // 古い画面で入荷済みにした発注（記録なし）は、全商品を先に「届いた」にする。
+    // 一部の商品だけ記録すると、発注の状態が「確定」に戻り、残りの商品が未着に見えてしまうため。
+    const legacy = o.status === "received" && !anyMoves(o);
+    const arrivals: [string, number][] = (legacy ? o.purchase_order_items.map((i): [Item, number] => [i, 0]) : entries).map(([i, n]) => {
       const rec = recorded(i, ["received"]);
-      if (o.status === "received" && (i.po_item_moves ?? []).length === 0) return [i.id, i.qty];
+      if (legacy) return [i.id, i.qty];
       const need = recorded(i, ["fba", "store"]) + n - rec;
       return [i.id, Math.min(Math.max(0, need), i.qty - rec - recorded(i, ["cancelled"]))];
     });
