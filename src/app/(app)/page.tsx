@@ -6,6 +6,7 @@ import { useCompany } from "@/components/AppShell";
 import { TodoCard } from "@/components/TodoCard";
 import { loadPlanning, type Planning } from "@/lib/data";
 import { todayJst, yen } from "@/lib/format";
+import { matchesQuery } from "@/lib/search";
 import { supabase } from "@/lib/supabase";
 import type { PaymentMethod } from "@/lib/types";
 
@@ -27,6 +28,7 @@ function OrderPlanning() {
   const [error, setError] = useState<string | null>(null);
   const [edits, setEdits] = useState<Record<string, number>>({});
   const [filter, setFilter] = useState<Filter>("suggested");
+  const [query, setQuery] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -61,8 +63,12 @@ function OrderPlanning() {
   const near = data.rows.filter((r) => r.plan.nearStockout);
   const overBudget = data.spentThisWeek + total > data.cap;
   const notOrdered = data.ordersThisWeek === 0; // 週は月曜始まりなので、月曜以降ずっと対象
+  const searching = query.trim() !== "";
+  // 検索中はタブに関係なく、すべての商品から探す（発注数0の商品も見つけて数を入れられるように）
   const visible = data.rows.filter((r) =>
-    filter === "all" ? true : filter === "near" ? r.plan.nearStockout : qtyOf(r.product.id, r.plan.suggested) > 0 || r.plan.nearStockout,
+    searching
+      ? matchesQuery([r.product.name, r.product.sku, r.product.asin, r.supplier?.name, r.seller?.name], query)
+      : filter === "all" ? true : filter === "near" ? r.plan.nearStockout : qtyOf(r.product.id, r.plan.suggested) > 0 || r.plan.nearStockout,
   );
 
   // 仕入れ先ごとにまとめて確定
@@ -75,6 +81,9 @@ function OrderPlanning() {
     g.items.push({ productId: r.product.id, qty, unitCost: r.product.unit_cost });
     bySupplier.set(key, g);
   }
+
+  const visibleIds = new Set(visible.map((r) => r.product.id));
+  const hiddenOrdered = data.rows.filter((r) => !visibleIds.has(r.product.id) && qtyOf(r.product.id, r.plan.suggested) > 0).length;
 
   async function confirm(supplierKey: string) {
     const g = bySupplier.get(supplierKey);
@@ -166,8 +175,22 @@ function OrderPlanning() {
       <div className="card">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-sm font-medium text-slate-500">推奨発注数</h2>
+          <input
+            type="search"
+            className="input w-64"
+            placeholder="商品名・SKU・ASIN・仕入れ先で探す"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
           {(["suggested", "near", "all"] as Filter[]).map((f) => (
-            <button key={f} className={`btn-ghost ${filter === f ? "bg-indigo-50 text-indigo-700" : ""}`} onClick={() => setFilter(f)}>
+            <button
+              key={f}
+              className={`btn-ghost ${filter === f && !searching ? "bg-indigo-50 text-indigo-700" : ""}`}
+              onClick={() => {
+                setFilter(f);
+                setQuery("");
+              }}
+            >
               {f === "suggested" ? "発注あり" : f === "near" ? "欠品が近い" : "すべて"}
             </button>
           ))}
@@ -175,6 +198,14 @@ function OrderPlanning() {
             推奨数に戻す
           </button>
         </div>
+        {searching && (
+          <p className="mb-3 text-sm text-slate-500">
+            「{query.trim()}」の検索結果 {visible.length}件（タブに関係なく全商品から探しています）。
+            <button className="ml-2 text-indigo-600 underline" onClick={() => setQuery("")}>
+              検索をやめる
+            </button>
+          </p>
+        )}
         <div className="overflow-x-auto">
           <table className="min-w-full">
             <thead className="border-b border-slate-100">
@@ -225,7 +256,7 @@ function OrderPlanning() {
               {visible.length === 0 && (
                 <tr>
                   <td className="td text-slate-400" colSpan={10}>
-                    表示する商品がありません
+                    {searching ? "見つかりませんでした" : "表示する商品がありません"}
                   </td>
                 </tr>
               )}
@@ -236,7 +267,12 @@ function OrderPlanning() {
 
       {/* 仕入れ先ごとの確定 */}
       <div className="card">
-        <h2 className="mb-3 text-sm font-medium text-slate-500">仕入れ先ごとに確定</h2>
+        <h2 className="mb-1 text-sm font-medium text-slate-500">仕入れ先ごとに確定</h2>
+        {/* 確定するのは、表に出ているかに関係なく発注数が1以上の全商品。検索やタブで隠れていても入る */}
+        <p className="mb-3 text-xs text-slate-500">
+          発注数が1以上の商品はすべて入ります（検索やタブで表に出ていない商品も含みます）。
+          {hiddenOrdered > 0 && <span className="font-medium text-amber-700"> いま表に出ていない商品が{hiddenOrdered}件入っています。</span>}
+        </p>
         {bySupplier.size === 0 && <p className="text-sm text-slate-400">発注する商品がありません</p>}
         <div className="space-y-2">
           {[...bySupplier.entries()].map(([key, g]) => {
