@@ -7,6 +7,7 @@ import { TodoCard } from "@/components/TodoCard";
 import { loadPlanning, type Planning } from "@/lib/data";
 import { todayJst, yen } from "@/lib/format";
 import { draftKey, parseDraft, pickedRows, staleDraftKeys, uncheckedSuggestions, type OrderDraft } from "@/lib/order-draft";
+import { parseQtyText } from "@/lib/qty-input";
 import { matchesQuery } from "@/lib/search";
 import { supabase } from "@/lib/supabase";
 import type { PaymentMethod } from "@/lib/types";
@@ -311,13 +312,10 @@ function OrderPlanning() {
                     <td className={`td text-right ${r.plan.nearStockout ? "font-medium text-red-600" : ""}`}>{r.plan.daysOfCover === null ? "-" : `${Math.floor(r.plan.daysOfCover)}日`}</td>
                     <td className="td text-right text-slate-500">{r.plan.suggested}</td>
                     <td className="td text-right">
-                      <input
-                        type="number"
-                        min={0}
-                        step={r.product.case_qty}
-                        className={`input w-24 text-right ${changed ? "border-amber-400 bg-amber-50" : ""}`}
+                      <QtyInput
                         value={qty}
-                        onChange={(e) => setQty(r.product.id, Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                        className={changed ? "border-amber-400 bg-amber-50" : ""}
+                        onChange={(n) => setQty(r.product.id, n)}
                       />
                     </td>
                     <td className="td text-right">{yen(r.product.unit_cost)}</td>
@@ -428,6 +426,37 @@ function OrderPlanning() {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * 発注数の入力欄。打ち直すために消している途中は空欄のままにし（0を出さない）、
+ * 数を確定させない（チェックも動かさない）。空欄のまま離れたら元の数に戻す。「012」は「12」として扱い、表示も直す。
+ */
+function QtyInput({ value, className, onChange }: { value: number; className: string; onChange: (n: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label="発注数"
+      className={`input w-24 text-right ${className}`}
+      value={text ?? String(value)}
+      onFocus={(e) => {
+        setText(String(value));
+        e.target.select();
+      }}
+      onChange={(e) => {
+        const t = parseQtyText(e.target.value);
+        if (t === null) return; // 数字以外は受け付けない
+        setText(t);
+        if (t !== "") onChange(Number(t));
+      }}
+      onBlur={() => setText(null)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+      }}
+    />
   );
 }
 
