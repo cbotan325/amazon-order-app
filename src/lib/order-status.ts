@@ -28,10 +28,16 @@ export const MOVE_LABEL: Record<MoveKind, string> = { received: "届いた", fba
 
 export type ItemCounts = { ordered: number; received: number; cancelled: number; fba: number; store: number; notArrived: number; inHand: number };
 
-/** 発注の1商品の数のまとめ */
-export function itemCounts(item: { qty: number; po_item_moves?: Move[] }): ItemCounts {
-  const sum = (k: MoveKind) => (item.po_item_moves ?? []).filter((m) => m.kind === k).reduce((n, m) => n + m.qty, 0);
-  const received = sum("received");
+/**
+ * 発注の1商品の数のまとめ。
+ * 「届いた」は記録しなくてよい：FBAに送った・店舗に回した数は、届いたものとして数える。
+ * 記録が1つも無いのに入荷済みの発注（記録の表ができる前の画面で入荷にしたもの）は、全部届いたものとして扱う。
+ */
+export function itemCounts(item: { qty: number; po_item_moves?: Move[] }, poStatus?: string): ItemCounts {
+  const moves = item.po_item_moves ?? [];
+  const sum = (k: MoveKind) => moves.filter((m) => m.kind === k).reduce((n, m) => n + m.qty, 0);
+  const legacy = poStatus === "received" && moves.length === 0 ? item.qty : 0;
+  const received = Math.max(sum("received"), sum("fba") + sum("store"), legacy);
   const cancelled = sum("cancelled");
   const fba = sum("fba");
   const store = sum("store");
@@ -53,7 +59,7 @@ export function stockFromItem(
     if (po.status !== "received" || po.fba_shipped_at === null) return item.qty;
     return inCsv(po.fba_shipped_at ?? po.received_at) ? 0 : item.qty;
   }
-  const c = itemCounts(item);
+  const c = itemCounts(item, po.status);
   const fbaNotInCsv = item.po_item_moves.filter((m) => m.kind === "fba" && !inCsv(m.moved_at)).reduce((n, m) => n + m.qty, 0);
   return c.notArrived + c.inHand + fbaNotInCsv;
 }
@@ -62,8 +68,11 @@ export function stockFromItem(
 export function poState(o: PoLike & { purchase_order_items: { qty: number; po_item_moves?: Move[] }[] }): OrderState {
   const items = o.purchase_order_items;
   if (items.length === 0 || items.some((i) => !i.po_item_moves)) return orderState(o);
-  const cs = items.map(itemCounts);
-  if (o.status !== "received") return cs.some((c) => c.received > 0) ? "partArrived" : orderState(o);
+  const cs = items.map((i) => itemCounts(i, o.status));
+  if (o.status !== "received") {
+    if (cs.every((c) => c.notArrived === 0 && c.inHand === 0)) return "received";
+    return cs.some((c) => c.received > 0) ? "partArrived" : orderState(o);
+  }
   if (cs.every((c) => c.inHand === 0)) return "received";
   return cs.some((c) => c.fba + c.store > 0) ? "partial" : "arrived";
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orderState, orderTodos, poState, stockFromItem, type Move } from "./order-status";
+import { itemCounts, orderState, orderTodos, poState, stockFromItem, type Move } from "./order-status";
 import { eveningMessage, morningMessage } from "./reminders";
 
 describe("orderState", () => {
@@ -65,6 +65,15 @@ describe("stockFromItem（発注の1商品のうちAmazon用の在庫に足す�
     expect(stockFromItem({ qty: 5 }, { ...rec, fba_shipped_at: null }, "2026-12-30T00:00:00Z")).toBe(5);
     expect(stockFromItem({ qty: 5 }, rec, "2026-12-21T00:00:00Z")).toBe(0);
     expect(stockFromItem({ qty: 5 }, po, "2026-12-21T00:00:00Z")).toBe(5);
+  });
+  it("「届いた」を押さなくても、FBAに送った分は届いたことにする", () => {
+    const item = { qty: 10, po_item_moves: [m("fba", 6, "2026-12-26T00:00:00Z")] };
+    expect(itemCounts(item, "confirmed")).toMatchObject({ received: 6, notArrived: 4, inHand: 0 });
+    expect(stockFromItem(item, po, "2026-12-27T00:00:00Z")).toBe(4);
+  });
+  it("記録の表ができる前に入荷済みにした発注は、全部届いた・手元にあるとみなす", () => {
+    expect(itemCounts({ qty: 5, po_item_moves: [] }, "received")).toMatchObject({ received: 5, notArrived: 0, inHand: 5 });
+    expect(stockFromItem({ qty: 5, po_item_moves: [] }, { status: "received", received_at: "x" }, "2026-12-30T00:00:00Z")).toBe(5);
   });
   it("発注の状態", () => {
     const o = (status: "confirmed" | "received", moves: Move[]) => ({ status, ordered_at: "x", purchase_order_items: [{ qty: 10, po_item_moves: moves }] });

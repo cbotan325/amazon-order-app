@@ -64,6 +64,30 @@ export default function OrdersPage() {
     load();
   }
 
+  /**
+   * FBAに送った・店舗に回した数を記録する。届いた記録が足りなければ、その分を「届いた」として先に記録する
+   * （届いたことは押さなくてよい）。記録の表ができる前に入荷済みにした発注は、全部届いたものとして記録する。
+   */
+  async function recordOut(o: Order, kind: "fba" | "store", entries: [Item, number][]) {
+    const recorded = (i: Item, k: MoveKind[]) => (i.po_item_moves ?? []).filter((m) => k.includes(m.kind)).reduce((n, m) => n + m.qty, 0);
+    const arrivals: [string, number][] = entries.map(([i, n]) => {
+      const rec = recorded(i, ["received"]);
+      if (o.status === "received" && (i.po_item_moves ?? []).length === 0) return [i.id, i.qty];
+      const need = recorded(i, ["fba", "store"]) + n - rec;
+      return [i.id, Math.min(Math.max(0, need), i.qty - rec - recorded(i, ["cancelled"]))];
+    });
+    if (arrivals.some(([, n]) => n > 0)) {
+      if (o.ordered_at === null) await supabase().from("purchase_orders").update({ ordered_at: new Date().toISOString() }).eq("id", o.id);
+      const rows = arrivals.filter(([, n]) => n > 0).map(([po_item_id, qty]) => ({ company_id: company.id, po_item_id, kind: "received", qty }));
+      const { error } = await supabase().from("po_item_moves").insert(rows);
+      if (error) {
+        setError(`記録できませんでした：${error.message}`);
+        return load();
+      }
+    }
+    return addMoves(kind, entries.map(([i, n]) => [i.id, n]));
+  }
+
   async function removeMove(id: string) {
     setError(null);
     const { error } = await supabase().from("po_item_moves").delete().eq("id", id);
@@ -102,7 +126,7 @@ export default function OrdersPage() {
     // 届いたなら注文は済んでいる。注文待ちのまま入荷にしたときは、注文の日時も入れる
     if (hasMoves(o)) {
       if (o.ordered_at === null) await supabase().from("purchase_orders").update({ ordered_at: now }).eq("id", o.id);
-      return addMoves("received", o.purchase_order_items.map((i) => [i.id, itemCounts(i).notArrived]));
+      return addMoves("received", o.purchase_order_items.map((i) => [i.id, itemCounts(i, o.status).notArrived]));
     }
     const patch = o.ordered_at === null ? { status: "received", received_at: now, ordered_at: now } : { status: "received", received_at: now };
     const { error } = await supabase().from("purchase_orders").update(patch).eq("id", o.id);
@@ -131,7 +155,7 @@ export default function OrdersPage() {
       <h1 className="text-xl font-bold">発注・入荷</h1>
       <p className="text-xs text-slate-500">
         発注提案で「確定」しただけでは、仕入れ先には注文されていません（「注文待ち」）。仕入れ先のサイトやメールで注文したら「注文した」を押してください。注文待ちが残っていると、やることとスマホの通知でお知らせします。
-        確定した数量は、注文待ちのあいだも在庫に足して計算します（二重に提案しないため）。届いたら「全部届いた」、FBAに送ったら「残りを全部FBAに送った」を押します。分かれて届いた・分けて送った・店舗に回した・残りは届かない、のときは「分けて記録」から商品ごとに個数を入れます。
+        確定した数量は、注文待ちのあいだも在庫に足して計算します（二重に提案しないため）。FBAに全部送ったら「全部FBAに送った」を押します（「届いた」は押さなくて大丈夫です。送った分は届いたことにします）。分けて送った・店舗に回した・残りは届かない、のときだけ「分けて記録」から商品ごとに個数を入れます。
         まだ届いていない数と手元の数は在庫として数え続けます。FBAに送った分は、その後にFBA在庫CSVを取り込むまで数えます。店舗に回した分と届かない分は数えません。
       </p>
       {unshippedCount > 0 && <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-900">届いたあと、まだ手元に残っている発注が{unshippedCount}件あります。手元の分は在庫として数えています。</p>}
@@ -184,12 +208,20 @@ export default function OrdersPage() {
                               </button>
                             )
                           )}
-                          <button className="btn-ghost" onClick={() => markReceived(o)}>
-                            {hasMoves(o) ? (anyMoves(o) ? "残りが全部届いた" : "全部届いた") : "入荷済みにする"}
-                          </button>
-                          {hasMoves(o) && (
-                            <button className="btn-ghost" onClick={() => setOpen(o.id)}>
-                              分けて記録
+                          {hasMoves(o) ? (
+                            poState(o) !== "received" && (
+                              <>
+                                <button className="btn-ghost" onClick={() => setOpen(o.id)}>
+                                  分けて記録
+                                </button>
+                                <button className="btn" onClick={() => recordOut(o, "fba", o.purchase_order_items.map((i) => [i, itemCounts(i, o.status).notArrived + itemCounts(i, o.status).inHand]))}>
+                                  {anyMoves(o) ? "残りを全部FBAに送った" : "全部FBAに送った"}
+                                </button>
+                              </>
+                            )
+                          ) : (
+                            <button className="btn-ghost" onClick={() => markReceived(o)}>
+                              入荷済みにする
                             </button>
                           )}
                           {anyMoves(o) ? null : pendingCancel === o.id ? (
@@ -210,7 +242,7 @@ export default function OrdersPage() {
                               <button className="btn-ghost" onClick={() => setOpen(o.id)}>
                                 分けて記録
                               </button>
-                              <button className="btn" onClick={() => addMoves("fba", o.purchase_order_items.map((i) => [i.id, itemCounts(i).inHand]))}>
+                              <button className="btn" onClick={() => recordOut(o, "fba", o.purchase_order_items.map((i) => [i, itemCounts(i, o.status).inHand]))}>
                                 残りを全部FBAに送った
                               </button>
                             </>
@@ -240,7 +272,9 @@ export default function OrdersPage() {
                                 <span>{i.qty}個</span>
                                 <span className="w-28 text-right">{yen(i.amount)}</span>
                               </div>
-                              {i.po_item_moves && <MoveLine item={i} onAdd={(kind, n) => addMoves(kind, [[i.id, n]])} onRemove={removeMove} />}
+                              {i.po_item_moves && (
+                                <MoveLine item={i} poStatus={o.status} onAdd={(kind, n) => (kind === "fba" || kind === "store" ? recordOut(o, kind, [[i, n]]) : addMoves(kind, [[i.id, n]]))} onRemove={removeMove} />
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -274,14 +308,14 @@ const STATE_TONE = {
 } as const;
 
 /** 1商品の数（発注・届いた・送った・手元）と、分かれたときの記録の入力。記録は1件ずつ取り消せる */
-function MoveLine({ item, onAdd, onRemove }: { item: Item; onAdd: (kind: MoveKind, n: number) => void; onRemove: (id: string) => void }) {
-  const c = itemCounts(item);
-  // 何を記録できるか：まだ届いていなければ「届いた／届かない」、手元にあれば「FBA／店舗」
-  const kinds: MoveKind[] = [...(c.notArrived > 0 ? (["received"] as const) : []), ...(c.inHand > 0 ? (["fba", "store"] as const) : []), ...(c.notArrived > 0 ? (["cancelled"] as const) : [])];
+function MoveLine({ item, poStatus, onAdd, onRemove }: { item: Item; poStatus: string; onAdd: (kind: MoveKind, n: number) => void; onRemove: (id: string) => void }) {
+  const c = itemCounts(item, poStatus);
+  // 何を記録できるか。FBA・店舗は、まだ届いていない分も含めて選べる（送った分は届いたことにする）
+  const kinds: MoveKind[] = [...(c.notArrived + c.inHand > 0 ? (["fba", "store"] as const) : []), ...(c.notArrived > 0 ? (["received", "cancelled"] as const) : [])];
   const [kind, setKind] = useState<MoveKind | "">("");
   const [text, setText] = useState("");
   const k = kind && kinds.includes(kind) ? kind : (kinds[0] ?? "");
-  const max = k === "received" || k === "cancelled" ? c.notArrived : c.inHand;
+  const max = k === "received" || k === "cancelled" ? c.notArrived : c.notArrived + c.inHand;
   const n = text === "" ? max : Number(text);
   return (
     <div className="ml-44 space-y-1 text-xs text-slate-600">
