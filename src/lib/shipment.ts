@@ -183,3 +183,21 @@ export function sendableByProduct(
   }
   return m;
 }
+
+/** 1回の納品プランで作れる箱の数（久留さん） */
+export const MAX_BOXES = 10;
+
+/** 選んだ数のうち、まだ箱に入れていない数（商品ごと）。選んでいないのに箱にある商品は選んだ数＝箱の数とみなす */
+export function unassigned(picks: Map<string, number>, boxes: Box[]): Map<string, number> {
+  const inBoxes = totalsByProduct(boxes);
+  const out = new Map<string, number>();
+  for (const [pid, n] of picks) out.set(pid, n - (inBoxes.get(pid) ?? 0));
+  for (const [pid] of inBoxes) if (!picks.has(pid)) out.set(pid, 0);
+  return out;
+}
+
+/** 次の箱の番号（消して空いた番号から使う）。10箱を超えるなら null */
+export function nextBoxNo(boxes: { box_no: number }[]): number | null {
+  for (let n = 1; n <= MAX_BOXES; n++) if (!boxes.some((b) => b.box_no === n)) return n;
+  return null;
+}

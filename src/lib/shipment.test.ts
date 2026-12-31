@@ -125,3 +125,19 @@ describe("箱から", () => {
     expect(m.get("a")).toBe(7 + 3);
   });
 });
+
+import { nextBoxNo, unassigned } from "./shipment";
+
+describe("割り当て", () => {
+  it("選んだ数−箱の数、箱を超えたらマイナス", () => {
+    const boxes = [box(1, [["a", 8, null], ["b", 3, null]]), box(2, [["a", 4, null]])];
+    const r = unassigned(new Map([["a", 10], ["c", 5]]), boxes);
+    expect(r.get("a")).toBe(-2);
+    expect(r.get("c")).toBe(5);
+    expect(r.get("b")).toBe(0);
+  });
+  it("箱の番号は空きから、10箱まで", () => {
+    expect(nextBoxNo([{ box_no: 1 }, { box_no: 3 }])).toBe(2);
+    expect(nextBoxNo(Array.from({ length: 10 }, (_, i) => ({ box_no: i + 1 })))).toBeNull();
+  });
+});
