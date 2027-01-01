@@ -21,7 +21,7 @@ import {
   type OrderLine,
   type PackGroup,
 } from "@/lib/shipment";
-import { BigConfirm, BoxCard, DeleteButton, CostCard, GROUPS, NameInput, SizesCard, jstDate, type BoxSize, type Product, type Shipment } from "@/components/ShipmentParts";
+import { BigConfirm, BoxCard, BoxContentsCard, DeleteButton, CostCard, GROUPS, NameInput, SizesCard, jstDate, type BoxSize, type Product, type Shipment } from "@/components/ShipmentParts";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
 
@@ -455,7 +455,7 @@ export default function ShipmentsPage() {
               </ul>
             )}
             {boxes.some((b) => b.items.length > 0 && (!b.weight_kg || !b.length_cm || !b.width_cm || !b.height_cm)) && (
-              <p className="text-sm text-slate-500">重さか3辺が入っていない箱があります（ファイルには入りませんが、Amazonの画面で箱の情報を入れるときに要ります）。</p>
+              <p className="text-sm text-slate-500">重さか3辺が入っていない箱があります（箱の中身のファイルを作るときに要ります）。</p>
             )}
             {draft && (
               <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">
@@ -466,7 +466,10 @@ export default function ShipmentsPage() {
                   <span className="ml-2 text-xs text-slate-500">梱包とラベル貼付の担当はどちらも「出品者（Seller）」で出します</span>
                 </li>
                 <li>
-                  セラーセントラルで <b>{seller?.name}</b> になっているか確かめてから、「Amazonへ納品」→「ファイルのアップロード」でこのファイルを取り込みます。箱の中身は、上の箱の一覧を見ながら入れてください。
+                  セラーセントラルで <b>{seller?.name}</b> になっているか確かめてから、「Amazonへ納品」→「ファイルのアップロード」でこのファイルを取り込みます。
+                </li>
+                <li>
+                  <BoxContentsCard boxes={boxes} products={byId} />
                 </li>
                 <li>
                   Amazonで納品を確定したら：
@@ -480,6 +483,15 @@ export default function ShipmentsPage() {
               </div>
             )}
           </div>
+
+          {!draft && (
+            <details className="card text-sm text-slate-700">
+              <summary className="cursor-pointer font-medium">箱の中身のファイル（Amazonのステップ1b）を作り直す</summary>
+              <div className="pt-3">
+                <BoxContentsCard boxes={boxes} products={byId} />
+              </div>
+            </details>
+          )}
 
           {!draft && <CostCard shipment={open} lines={boxes} products={byId} volumes={volumes} onCost={(shipping_cost) => updateShipment({ shipping_cost })} onUnsend={unsend} />}
 

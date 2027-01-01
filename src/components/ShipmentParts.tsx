@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { ConfirmButton, MoneyInput } from "@/components/fields";
 import { yen } from "@/lib/format";
 import { matchesQuery } from "@/lib/search";
+import { TemplateError, fillTemplate, planFill, readTemplate } from "@/lib/boxContents";
 import { PACK_GROUP_LABEL, boxWarnings, shippingPerUnit, totalsByProduct, type Box, type Frame, type PackGroup, type ShipProduct } from "@/lib/shipment";
 
 // FBA納品の画面の部品（スマホで梱包しながら使うので、押す所と入力欄は大きく）
@@ -431,5 +432,86 @@ export function SizesCard({ sizes, onAdd, onRemove }: { sizes: BoxSize[]; onAdd:
         </button>
       </div>
     </details>
+  );
+}
+
+/**
+ * ステップ1b：Amazonで落とした梱包グループのひな形を選ぶと、箱の中身・重さ・3辺を入れたファイルを保存する。
+ * ひな形にはAmazonのIDが入っているので、アプリで一から作らずに書き込んで返す。
+ */
+export function BoxContentsCard({ boxes, products }: { boxes: Box[]; products: Map<string, ShipProduct> }) {
+  const [result, setResult] = useState<{ file: string; group: string; problems: string[]; mapping: { amazon: string; boxNo: number }[]; saved: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  async function pick(f: File) {
+    setError(null);
+    setResult(null);
+    try {
+      const t = readTemplate(new Uint8Array(await f.arrayBuffer()));
+      const plan = planFill(t, boxes, products);
+      const g = t.group.match(/\d+/)?.[0] ?? "1";
+      const mapping = plan.boxes.map((b, i) => ({ amazon: `P${g} - B${i + 1}`, boxNo: b.boxNo }));
+      let saved = false;
+      if (plan.problems.length === 0) {
+        const out = fillTemplate(t, plan);
+        const url = URL.createObjectURL(new Blob([out as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = f.name.replace(/\.xlsx$/i, "") + "_箱の中身入り.xlsx";
+        a.click();
+        URL.revokeObjectURL(url);
+        saved = true;
+      }
+      setResult({ file: f.name, group: t.group, problems: plan.problems, mapping, saved });
+    } catch (e) {
+      setError(e instanceof TemplateError ? e.message : "ファイルを読めませんでした。");
+    } finally {
+      if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <p>
+        Amazonの「ステップ1b 個別の商品の梱包」で「<b>Excelファイル（.xls）をアップロード</b>」を選び、梱包グループごとに出るExcelを落とします。それをここで選ぶと、箱の中身・重さ・3辺を入れたファイルを保存します。
+      </p>
+      <label className="btn inline-flex h-12 cursor-pointer items-center text-base">
+        Amazonのひな形を選ぶ
+        <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
+      </label>
+      {error && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{error}</p>}
+      {result && (
+        <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
+          <p className="text-slate-600">
+            {result.group || "梱包グループ"}（{result.file}）
+          </p>
+          {result.problems.length > 0 ? (
+            <>
+              <p className="font-medium text-amber-800">合わないところがあるので、ファイルは作っていません。</p>
+              <ul className="list-disc space-y-1 pl-5 text-amber-800">
+                {result.problems.map((p, k) => (
+                  <li key={k}>{p}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <>
+              <p className="font-medium text-emerald-700">
+                保存しました。Amazonの画面の「ファイルのアップロードと検証」でこのファイルを選んでください。
+              </p>
+              <p className="text-slate-600">箱の名前（配送ラベルを貼るとき）：</p>
+              <ul className="grid grid-cols-2 gap-1">
+                {result.mapping.map((m) => (
+                  <li key={m.amazon}>
+                    {m.amazon} ＝ アプリの箱{m.boxNo}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
