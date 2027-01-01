@@ -141,3 +141,23 @@ describe("割り当て", () => {
     expect(nextBoxNo(Array.from({ length: 10 }, (_, i) => ({ box_no: i + 1 })))).toBeNull();
   });
 });
+
+import { orderFrames } from "./shipment";
+
+describe("注文の枠", () => {
+  it("注文待ちは出さない・残りは送った分と梱包中の分を引く・古い順", () => {
+    const po = (id: string, status: string, ordered_at: string | null) => ({ id, status, ordered_at, confirmed_at: "2026-12-01", suppliers: { name: "ペットワゴン" } });
+    const f = orderFrames(
+      [
+        { id: "i1", product_id: "a", qty: 12, po_item_moves: [{ kind: "fba", qty: 4 }, { kind: "received", qty: 12 }], purchase_orders: po("p2", "confirmed", "2026-12-20") },
+        { id: "i2", product_id: "b", qty: 6, purchase_orders: po("p2", "confirmed", "2026-12-20") },
+        { id: "i3", product_id: "a", qty: 5, purchase_orders: po("p1", "received", "2026-12-10") },
+        { id: "i4", product_id: "a", qty: 50, purchase_orders: po("p3", "confirmed", null) },
+      ],
+      new Map([["i1", 3]]),
+    );
+    expect(f.map((x) => x.poId)).toEqual(["p1", "p2"]);
+    expect(f[1].items.find((i) => i.poItemId === "i1")!.left).toBe(5);
+    expect(f[1].items).toHaveLength(2);
+  });
+});

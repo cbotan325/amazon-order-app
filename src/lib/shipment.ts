@@ -128,7 +128,7 @@ export function looksHeavy(name: string): boolean {
 // ---- 箱ごとの記録から ----------------------------------------------------
 
 export type ShipProduct = { id: string; sku: string; name: string; needs_expiry: boolean; pack_group: PackGroup };
-export type BoxItem = { id: string; product_id: string; qty: number; expiry: string | null };
+export type BoxItem = { id: string; product_id: string; qty: number; expiry: string | null; po_item_id?: string | null };
 export type Box = { id: string; box_no: number; length_cm: number | null; width_cm: number | null; height_cm: number | null; weight_kg: number | null; items: BoxItem[] };
 
 /** 箱の中身を商品・期限ごとに合計して、ファイルの行にする（SKU順） */
@@ -200,4 +200,36 @@ export function unassigned(picks: Map<string, number>, boxes: Box[]): Map<string
 export function nextBoxNo(boxes: { box_no: number }[]): number | null {
   for (let n = 1; n <= MAX_BOXES; n++) if (!boxes.some((b) => b.box_no === n)) return n;
   return null;
+}
+
+// ---- 注文（発注1回分）ごとの枠 -------------------------------------------
+
+export type OrderLine = {
+  id: string; // 注文の商品（purchase_order_items.id）
+  product_id: string;
+  qty: number;
+  po_item_moves?: { kind: string; qty: number }[];
+  purchase_orders: { id: string; status: string; ordered_at?: string | null; confirmed_at: string | null; suppliers: { name: string } | null };
+};
+export type FrameItem = { poItemId: string; productId: string; ordered: number; moved: number; inDrafts: number; left: number };
+export type Frame = { poId: string; supplier: string; orderedAt: string | null; received: boolean; items: FrameItem[] };
+
+/**
+ * 箱に入れられる注文の枠。注文済み（仕入れ先に注文した）か入荷済みの発注だけ。
+ * 残り（left）＝注文した数 −（届かない・FBAに送った・店舗に回した）− 梱包中の納品の箱にもう入れた数。
+ * 残りが0の商品も返す（この箱に入っていれば表示するため）。古い注文から順。
+ */
+export function orderFrames(lines: OrderLine[], inDrafts: Map<string, number>): Frame[] {
+  const frames = new Map<string, Frame>();
+  for (const l of lines) {
+    const po = l.purchase_orders;
+    if (po.status !== "confirmed" && po.status !== "received") continue;
+    if (po.status === "confirmed" && po.ordered_at === null) continue;
+    const moved = (l.po_item_moves ?? []).filter((m) => m.kind === "cancelled" || m.kind === "fba" || m.kind === "store").reduce((n, m) => n + m.qty, 0);
+    const used = inDrafts.get(l.id) ?? 0;
+    const f = frames.get(po.id) ?? { poId: po.id, supplier: po.suppliers?.name ?? "仕入れ先未設定", orderedAt: po.ordered_at ?? po.confirmed_at, received: po.status === "received", items: [] };
+    f.items.push({ poItemId: l.id, productId: l.product_id, ordered: l.qty, moved, inDrafts: used, left: l.qty - moved - used });
+    frames.set(po.id, f);
+  }
+  return [...frames.values()].sort((a, b) => (a.orderedAt ?? "").localeCompare(b.orderedAt ?? ""));
 }
