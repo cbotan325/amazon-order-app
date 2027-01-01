@@ -22,6 +22,21 @@ const num = (v: string) => {
   return v.trim() === "" ? null : Number.isFinite(n) && n > 0 ? n : undefined;
 };
 
+/** 一覧の「消す」ボタン（押しやすい大きさ。1回目で確認に変わり、2回目で消す） */
+export function DeleteButton({ onConfirm }: { onConfirm: () => void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <button
+      type="button"
+      className={`h-12 shrink-0 rounded-xl px-4 text-sm ${asking ? "bg-red-600 text-white" : "text-red-600 ring-1 ring-red-200"}`}
+      onClick={() => (asking ? (setAsking(false), onConfirm()) : setAsking(true))}
+      onBlur={() => setAsking(false)}
+    >
+      {asking ? "本当に消す" : "消す"}
+    </button>
+  );
+}
+
 /** 大きい「本当に〜」ボタン（1回目で確認に変わり、2回目で実行） */
 export function BigConfirm({ label, onConfirm }: { label: string; onConfirm: () => void }) {
   const [asking, setAsking] = useState(false);

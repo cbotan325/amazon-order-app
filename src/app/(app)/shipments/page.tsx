@@ -21,7 +21,7 @@ import {
   type OrderLine,
   type PackGroup,
 } from "@/lib/shipment";
-import { BigConfirm, BoxCard, CostCard, GROUPS, NameInput, SizesCard, jstDate, type BoxSize, type Product, type Shipment } from "@/components/ShipmentParts";
+import { BigConfirm, BoxCard, DeleteButton, CostCard, GROUPS, NameInput, SizesCard, jstDate, type BoxSize, type Product, type Shipment } from "@/components/ShipmentParts";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
 
@@ -244,13 +244,16 @@ export default function ShipmentsPage() {
     if (fail(error, "保存")) loadList();
   }
 
-  async function removeShipment() {
-    if (!open) return;
-    const { error } = await sb().from("fba_shipments").delete().eq("id", open.id);
+  /** 梱包中の納品を消す（箱と中身も一緒に消える。在庫の記録は「送った」まで変えていないので、数はずれない） */
+  async function removeShipmentById(id: string) {
+    setError(null);
+    const { error } = await sb().from("fba_shipments").delete().eq("id", id).eq("status", "draft");
     if (fail(error, "消")) return;
-    setOpenId(null);
+    if (openId === id) setOpenId(null);
+    setNotice("梱包中の納品を消しました。");
     loadList();
   }
+  const removeShipment = () => open && removeShipmentById(open.id);
 
   function download() {
     if (!open || !seller) return;
@@ -336,11 +339,12 @@ export default function ShipmentsPage() {
           {shipments.length > 0 && (
             <ul className="divide-y divide-slate-100">
               {shipments.map((s) => (
-                <li key={s.id}>
-                  <button className="flex min-h-14 w-full items-center justify-between py-3 text-left text-base" onClick={() => setOpenId(s.id)}>
-                    <span>{s.name || "名前なし"}</span>
-                    <span className={s.status === "sent" ? "text-emerald-700" : "text-amber-700"}>{s.status === "sent" ? `送った ${s.sent_at ? jstDate(s.sent_at) : ""}` : "梱包中"}</span>
+                <li key={s.id} className="flex items-center gap-2">
+                  <button className="flex min-h-14 min-w-0 flex-1 items-center justify-between gap-2 py-3 text-left text-base" onClick={() => setOpenId(s.id)}>
+                    <span className="truncate">{s.name || "名前なし"}</span>
+                    <span className={`shrink-0 ${s.status === "sent" ? "text-emerald-700" : "text-amber-700"}`}>{s.status === "sent" ? `送った ${s.sent_at ? jstDate(s.sent_at) : ""}` : "梱包中"}</span>
                   </button>
+                  {s.status === "draft" && <DeleteButton onConfirm={() => removeShipmentById(s.id)} />}
                 </li>
               ))}
             </ul>
