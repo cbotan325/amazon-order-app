@@ -33,6 +33,8 @@ export const INVENTORY_COLUMNS = {
   inboundWorking: ["afn-inbound-working-quantity", "Amazon納品数(準備中)", "納品手続き中"],
   inboundShipped: ["afn-inbound-shipped-quantity", "Amazon納品数(発送済み)", "輸送中"],
   inboundReceiving: ["afn-inbound-receiving-quantity", "Amazon納品数(受領中)", "受領中"],
+  // 1個あたりの容積（無くても取り込める。納品の送料を大きさで割り振るのに使う）
+  volume: ["per-unit-volume", "容積"],
 };
 
 export const PRODUCT_COLUMNS = {
