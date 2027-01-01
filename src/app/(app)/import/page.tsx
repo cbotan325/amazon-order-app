@@ -8,6 +8,7 @@ import { fetchAll } from "@/lib/query";
 import { todayJst } from "@/lib/format";
 import { checkSkus, type SkuCheck } from "@/lib/import-check";
 import { addDays } from "@/lib/sales";
+import { compareImport, type CompareResult, type Snapshot } from "@/lib/import-compare";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
 import { mainSellerFirst } from "@/lib/sellers";
@@ -54,6 +55,7 @@ type Pending = {
   check: SkuCheck;
   by: "sku" | "asin";
   problems: AsinProblem[]; // ASINからSKUを決められず、取り込まない商品
+  compare: CompareResult; // 前回の取込・もう一方の販売数との比較
 };
 
 export default function ImportPage() {
@@ -139,7 +141,14 @@ export default function ImportPage() {
       // CSVには日付が無いので、選んだ最終日から期間を決める
       const period = kind === "inventory" ? {} : { period_start: addDays(periodEnd, kind === "sales_30d" ? -29 : -6), period_end: periodEnd };
       check ??= await checkSkus(rows.map((r) => String(r.sku)), sellerId);
-      setPending({ kind, sellerId, fileName: file.name, rows, missing, period, check, by, problems });
+      const cur: Snapshot = {
+        kind,
+        periodEnd: period.period_end ?? null,
+        total: rows.reduce((n, r) => n + (kind === "inventory" ? Number(r.fulfillable) + Number(r.inbound) : Number(r.units)), 0),
+        skus: new Set(rows.map((r) => String(r.sku))),
+      };
+      const compare = await loadComparison(company.id, sellerId, cur);
+      setPending({ kind, sellerId, fileName: file.name, rows, missing, period, check, by, problems, compare });
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -195,6 +204,8 @@ export default function ImportPage() {
           check={pending.check}
           unit={pending.by === "asin" ? "ASIN" : "SKU"}
           note={<AsinProblems problems={pending.problems} />}
+          block={pending.compare.block}
+          warnings={pending.compare.warnings}
           busy={busy !== null}
           onOk={() => save(pending)}
           onCancel={() => setPending(null)}
@@ -322,4 +333,40 @@ function AsinProblems({ problems }: { problems: AsinProblem[] }) {
       </ul>
     </div>
   );
+}
+
+/** 同じセラーの前回の取込（同じ種類）と、もう一方の販売数（30日なら7日）の最新を読んで比べる */
+async function loadComparison(companyId: string, sellerId: string, cur: Snapshot): Promise<CompareResult> {
+  const sb = supabase();
+  const other = cur.kind === "sales_30d" ? "sales_7d" : cur.kind === "sales_7d" ? "sales_30d" : null;
+  const { data: batches, error } = await sb
+    .from("import_batches")
+    .select("id, kind, imported_at, period_end")
+    .eq("company_id", companyId)
+    .eq("seller_id", sellerId)
+    .in("kind", other ? [cur.kind, other] : [cur.kind])
+    .order("imported_at", { ascending: false })
+    .limit(20);
+  if (error) throw new Error(`前回の取込を読めませんでした：${error.message}`);
+  const latestOf = (k: string) => (batches ?? []).find((b) => b.kind === k);
+  const snapshotOf = async (b: { id: string; kind: string; period_end: string | null } | undefined): Promise<Snapshot | null> => {
+    if (!b) return null;
+    const inventory = b.kind === "inventory";
+    const rows = await fetchAll<{ sku: string; units?: number; fulfillable?: number; inbound?: number }>((from, to) =>
+      sb
+        .from(inventory ? "inventory_snapshots" : "sales_snapshots")
+        .select(inventory ? "sku, fulfillable, inbound" : "sku, units")
+        .eq("batch_id", b.id)
+        .order("id")
+        .range(from, to),
+    );
+    return {
+      kind: b.kind,
+      periodEnd: b.period_end,
+      total: rows.reduce((n, r) => n + (inventory ? (r.fulfillable ?? 0) + (r.inbound ?? 0) : (r.units ?? 0)), 0),
+      skus: new Set(rows.map((r) => r.sku)),
+    };
+  };
+  const [prev, otherSnap] = await Promise.all([snapshotOf(latestOf(cur.kind)), snapshotOf(other ? latestOf(other) : undefined)]);
+  return compareImport(cur, prev, otherSnap);
 }

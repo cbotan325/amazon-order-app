@@ -12,6 +12,8 @@ export function ImportConfirm({
   check,
   unit = "SKU",
   note,
+  block = null,
+  warnings = [],
   busy,
   onOk,
   onCancel,
@@ -21,6 +23,8 @@ export function ImportConfirm({
   check: SkuCheck;
   unit?: "SKU" | "ASIN";
   note?: ReactNode;
+  block?: string | null; // 確実におかしいとき：取り込めない
+  warnings?: string[]; // 気になる点：確かめてから取り込める
   busy: boolean;
   onOk: () => void;
   onCancel: () => void;
@@ -91,11 +95,23 @@ export function ImportConfirm({
           </p>
         )}
         {note}
+        {block && (
+          <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+            <strong>このファイルは取り込めません</strong>
+            <br />
+            {block}
+          </p>
+        )}
+        {warnings.map((w) => (
+          <p key={w} className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+            {w}
+          </p>
+        ))}
         <div className="flex justify-end gap-3">
           <button type="button" autoFocus className="btn-ghost" disabled={busy} onClick={onCancel}>
             やめる
           </button>
-          <button type="button" className={check.level === "danger" ? "btn bg-red-600! hover:bg-red-700!" : "btn"} disabled={busy} onClick={onOk}>
+          <button type="button" className={check.level === "danger" ? "btn bg-red-600! hover:bg-red-700!" : "btn"} disabled={busy || !!block} onClick={onOk}>
             {busy ? "取込中…" : check.level === "danger" ? "それでも取り込む" : "この会社に取り込む"}
           </button>
         </div>
