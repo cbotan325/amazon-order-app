@@ -2,49 +2,30 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCompany } from "@/components/AppShell";
-import { ConfirmButton, MoneyInput, NeedsSetup } from "@/components/fields";
-import { yen } from "@/lib/format";
+import { ConfirmButton, NeedsSetup } from "@/components/fields";
 import { fetchAll, isMissingColumn, isMissingTable } from "@/lib/query";
-import { matchesQuery } from "@/lib/search";
 import { mainSellerFirst } from "@/lib/sellers";
 import {
   HEAVY_KG,
   MAX_BOXES,
   PACK_GROUP_LABEL,
-  boxWarnings,
   buildManifest,
   checkManifest,
   looksHeavy,
   manifestLines,
   nextBoxNo,
   orderFrames,
-  shippingPerUnit,
-  totalsByProduct,
   weightFromName,
   type Box,
   type BoxItem,
-  type Frame,
   type OrderLine,
   type PackGroup,
-  type ShipProduct,
 } from "@/lib/shipment";
+import { BigConfirm, BoxCard, CostCard, GROUPS, NameInput, SizesCard, jstDate, type BoxSize, type Product, type Shipment } from "@/components/ShipmentParts";
 import { supabase } from "@/lib/supabase";
 import type { Seller } from "@/lib/types";
 
-type Shipment = { id: string; seller_id: string; name: string; status: "draft" | "sent"; shipping_cost: number | null; sent_at: string | null; created_at: string };
 type BoxRow = Omit<Box, "items"> & { fba_shipment_box_items: (BoxItem & { created_at?: string })[] };
-type BoxSize = { id: string; name: string; length_cm: number; width_cm: number; height_cm: number };
-type Product = ShipProduct & { active: boolean };
-
-const GROUPS: PackGroup[] = ["normal", "heavy", "separate"];
-const jstDate = (iso: string) => {
-  const d = new Date(Date.parse(iso) + 9 * 3600000).toISOString();
-  return `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-};
-const num = (v: string) => {
-  const n = Number(v.normalize("NFKC").replace(/,/g, "").trim());
-  return v.trim() === "" ? null : Number.isFinite(n) && n > 0 ? n : undefined;
-};
 
 export default function ShipmentsPage() {
   const { company } = useCompany();
@@ -326,7 +307,7 @@ export default function ShipmentsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-semibold">FBA納品</h1>
-        <select aria-label="セラー" className="input" value={sellerId} onChange={(e) => (setSellerId(e.target.value), setOpenId(null))}>
+        <select aria-label="セラー" className="h-12 rounded-xl border border-slate-300 bg-white px-3 text-base" value={sellerId} onChange={(e) => (setSellerId(e.target.value), setOpenId(null))}>
           {sellers.map((s) => (
             <option key={s.id} value={s.id}>
               {s.name}
@@ -349,14 +330,14 @@ export default function ShipmentsPage() {
       {!open && (
         <div className="card space-y-3">
           <p className="text-sm text-slate-600">梱包しながら、箱ごとに「どの注文の商品を何個入れたか」を入れると、合計から「Amazonへ納品」に取り込むファイルを作ります。入れた内容はすぐ保存されるので、途中で閉じても大丈夫です。</p>
-          <button className="btn" onClick={createShipment} disabled={!sellerId}>
+          <button className="btn h-14 w-full text-base sm:w-auto" onClick={createShipment} disabled={!sellerId}>
             新しい納品を始める
           </button>
           {shipments.length > 0 && (
             <ul className="divide-y divide-slate-100">
               {shipments.map((s) => (
                 <li key={s.id}>
-                  <button className="flex w-full items-center justify-between py-2 text-left text-sm" onClick={() => setOpenId(s.id)}>
+                  <button className="flex min-h-14 w-full items-center justify-between py-3 text-left text-base" onClick={() => setOpenId(s.id)}>
                     <span>{s.name || "名前なし"}</span>
                     <span className={s.status === "sent" ? "text-emerald-700" : "text-amber-700"}>{s.status === "sent" ? `送った ${s.sent_at ? jstDate(s.sent_at) : ""}` : "梱包中"}</span>
                   </button>
@@ -371,7 +352,7 @@ export default function ShipmentsPage() {
         <>
           <div className="card space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <button className="btn-ghost" onClick={() => setOpenId(null)}>
+              <button className="btn-ghost h-12 px-4 text-base" onClick={() => setOpenId(null)}>
                 ← 一覧
               </button>
               <NameInput key={open.id} value={open.name} onSave={(name) => updateShipment({ name })} disabled={false} />
@@ -386,26 +367,26 @@ export default function ShipmentsPage() {
 
           {draft && frameProducts.length > 0 && (
             <details className="card">
-              <summary className="cursor-pointer text-sm font-medium">商品の印（梱包の分け方・賞味期限）</summary>
+              <summary className="cursor-pointer py-1 text-base font-medium">商品の印（梱包の分け方・賞味期限）</summary>
               <p className="mt-2 text-xs text-slate-500">一度付ければ次の納品でも使われます。「重い商品」の目安は{HEAVY_KG}kg以上（名前から読んだ重さ）です。</p>
               <ul className="mt-2 divide-y divide-slate-100">
                 {frameProducts.map((p) => (
                   <li key={p.id} className="flex flex-wrap items-center gap-2 py-2">
-                    <span className="min-w-0 flex-1 truncate text-sm">{p.name || p.sku}</span>
+                    <span className="min-w-0 flex-1 basis-full text-sm sm:basis-auto">{p.name || p.sku}</span>
                     {p.pack_group === "normal" && looksHeavy(p.name) && (
-                      <button className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-800" onClick={() => updateProduct(p.id, { pack_group: "heavy" })}>
+                      <button className="h-11 rounded-xl bg-amber-50 px-3 text-sm text-amber-800" onClick={() => updateProduct(p.id, { pack_group: "heavy" })}>
                         名前では {weightFromName(p.name)}kg：重い商品にする
                       </button>
                     )}
-                    <select aria-label="梱包の分け方" className="input py-1 text-xs" value={p.pack_group} onChange={(e) => updateProduct(p.id, { pack_group: e.target.value as PackGroup })}>
+                    <select aria-label="梱包の分け方" className="h-11 rounded-xl border border-slate-300 bg-white px-2 text-sm" value={p.pack_group} onChange={(e) => updateProduct(p.id, { pack_group: e.target.value as PackGroup })}>
                       {GROUPS.map((x) => (
                         <option key={x} value={x}>
                           {PACK_GROUP_LABEL[x]}
                         </option>
                       ))}
                     </select>
-                    <label className="flex items-center gap-1 text-xs text-slate-600">
-                      <input type="checkbox" checked={p.needs_expiry} onChange={(e) => updateProduct(p.id, { needs_expiry: e.target.checked })} />
+                    <label className="flex h-11 items-center gap-2 text-sm text-slate-700">
+                      <input type="checkbox" className="h-6 w-6" checked={p.needs_expiry} onChange={(e) => updateProduct(p.id, { needs_expiry: e.target.checked })} />
                       期限が要る
                     </label>
                   </li>
@@ -432,7 +413,7 @@ export default function ShipmentsPage() {
             />
           ))}
           {draft && (
-            <button className="btn-ghost w-full" onClick={addBox} disabled={nextBoxNo(boxes) === null}>
+            <button className="h-14 w-full rounded-2xl border-2 border-dashed border-indigo-300 bg-white text-base font-medium text-indigo-700 active:bg-indigo-50 disabled:border-slate-200 disabled:text-slate-400" onClick={addBox} disabled={nextBoxNo(boxes) === null}>
               {nextBoxNo(boxes) === null ? `1回の納品プランは${MAX_BOXES}箱までです` : "＋ 箱を足す"}
             </button>
           )}
@@ -475,7 +456,7 @@ export default function ShipmentsPage() {
             {draft && (
               <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-700">
                 <li>
-                  <button className="btn" disabled={problems.length > 0} onClick={download}>
+                  <button className="btn h-12 text-base" disabled={problems.length > 0} onClick={download}>
                     ファイルを出す
                   </button>
                   <span className="ml-2 text-xs text-slate-500">梱包とラベル貼付の担当はどちらも「出品者（Seller）」で出します</span>
@@ -485,7 +466,7 @@ export default function ShipmentsPage() {
                 </li>
                 <li>
                   Amazonで納品を確定したら：
-                  <ConfirmButton label="送った（FBAに送った記録にする）" onConfirm={send} />
+                  <BigConfirm label="送った（FBAに送った記録にする）" onConfirm={send} />
                 </li>
               </ol>
             )}
@@ -505,343 +486,3 @@ export default function ShipmentsPage() {
   );
 }
 
-function NameInput({ value, onSave, disabled }: { value: string; onSave: (v: string) => void; disabled: boolean }) {
-  const [v, setV] = useState(value);
-  return <input aria-label="納品の名前" className="input flex-1" value={v} disabled={disabled} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onSave(v)} />;
-}
-
-/** 数字の欄（離れたときに保存）。空にすると未入力に戻す */
-function NumField({ value, label, onSave, disabled, unit }: { value: number | null; label: string; onSave: (v: number | null) => void; disabled?: boolean; unit?: string }) {
-  const [v, setV] = useState(value == null ? "" : String(value));
-  return (
-    <label className="flex items-center gap-1 text-xs text-slate-500">
-      {label}
-      <input
-        className="input w-16 px-2 py-1 text-right"
-        inputMode="decimal"
-        value={v}
-        disabled={disabled}
-        onChange={(e) => setV(e.target.value)}
-        onBlur={() => {
-          const n = num(v);
-          if (n === undefined) return setV(value == null ? "" : String(value));
-          if (n !== value) onSave(n);
-        }}
-      />
-      {unit}
-    </label>
-  );
-}
-
-type LineKey = { poItemId: string | null; productId: string };
-
-function BoxCard(props: {
-  box: Box;
-  draft: boolean;
-  poReady: boolean;
-  products: Map<string, Product>;
-  frames: Frame[];
-  sizes: BoxSize[];
-  onUpdate: (patch: Partial<Box>) => void;
-  onRemove: () => void;
-  onLineQty: (line: LineKey, qty: number, cap: number | null) => void;
-  onQty: (itemId: string, qty: number) => void;
-  onExpiry: (itemId: string, expiry: string | null) => void;
-  onSplit: (line: LineKey) => void;
-}) {
-  const { box: b, draft, products } = props;
-  const [showAll, setShowAll] = useState(false);
-  const [query, setQuery] = useState("");
-  const warns = boxWarnings(b, products);
-  const units = b.items.reduce((n, i) => n + i.qty, 0);
-  const dimKey = `${b.length_cm}-${b.width_cm}-${b.height_cm}`;
-  /** 注文した数を超えるなら止める（false を返すと欄が元の数に戻る） */
-  const save = (line: LineKey, n: number, cap: number | null): boolean => {
-    if (cap !== null && n > cap) {
-      props.onLineQty(line, n, cap);
-      return false;
-    }
-    props.onLineQty(line, n, cap);
-    return true;
-  };
-  const rowsOf = (line: LineKey) => b.items.filter((i) => (i.po_item_id ?? null) === line.poItemId && i.product_id === line.productId);
-  const inBox = (line: LineKey) => rowsOf(line).reduce((n, i) => n + i.qty, 0);
-  // 残りがある枠と、この箱に入っている枠だけ出す
-  const frames = props.frames
-    .map((f) => ({ ...f, items: f.items.filter((i) => showAll || i.left > 0 || inBox({ poItemId: i.poItemId, productId: i.productId }) > 0) }))
-    .filter((f) => f.items.length > 0);
-  const loose = b.items.filter((i) => !i.po_item_id);
-  const looseIds = [...new Set(loose.map((i) => i.product_id))];
-  const found = query ? [...products.values()].filter((p) => p.active && matchesQuery([p.sku, p.name], query)).slice(0, 20) : [];
-
-  const lineRow = (line: LineKey, head: React.ReactNode, cap: number | null) => {
-    const p = products.get(line.productId);
-    const its = rowsOf(line);
-    if (its.length === 0)
-      return (
-        <li key={`${line.poItemId}-${line.productId}`} className="flex items-center gap-2 py-2">
-          {head}
-          {draft && <QtyInput key="0" value={0} blankZero onSave={(n) => save(line, n, cap)} />}
-        </li>
-      );
-    return its.map((i, k) => (
-      <li key={i.id} className="flex flex-wrap items-center gap-2 py-2">
-        {k === 0 ? head : <span className="min-w-0 flex-1 pl-3 text-xs text-slate-500">（期限が違う分）</span>}
-        {(p?.needs_expiry || i.expiry) && (
-          <input
-            aria-label="賞味期限"
-            type="date"
-            className={`input px-2 py-1 text-xs ${p?.needs_expiry && !i.expiry ? "border-amber-400" : ""}`}
-            value={i.expiry ?? ""}
-            disabled={!draft}
-            onChange={(e) => props.onExpiry(i.id, e.target.value || null)}
-          />
-        )}
-        {draft && p?.needs_expiry && k === its.length - 1 && (
-          <button className="text-xs text-slate-500 underline" onClick={() => props.onSplit(line)}>
-            期限を分ける
-          </button>
-        )}
-        {draft ? (
-          <QtyInput
-            key={`${i.id}-${i.qty}`}
-            value={i.qty}
-            onSave={(n) => {
-              // この行に入れられる上限＝上限−ほかの行の数
-              const rowCap = cap === null ? null : cap - (inBox(line) - i.qty);
-              if (rowCap !== null && n > rowCap) return save(line, n, rowCap);
-              props.onQty(i.id, n);
-            }}
-          />
-        ) : (
-          <span className="text-sm">{i.qty}個</span>
-        )}
-      </li>
-    ));
-  };
-
-  const name = (pid: string) => {
-    const p = products.get(pid);
-    return (
-      <span className="block truncate text-sm">
-        {p?.name || p?.sku || "（この納品のセラーにない商品）"}
-        {p && p.pack_group !== "normal" && <span className="ml-1 rounded bg-amber-50 px-1 text-xs text-amber-800">{PACK_GROUP_LABEL[p.pack_group]}</span>}
-      </span>
-    );
-  };
-
-  return (
-    <div className="card space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-medium">箱{b.box_no}</h2>
-        <span className="text-sm text-slate-500">{units}個</span>
-        <span className="flex-1" />
-        {draft && <ConfirmButton label="この箱を消す" onConfirm={props.onRemove} />}
-      </div>
-      <div className="flex flex-wrap items-center gap-2" key={dimKey}>
-        {draft && props.sizes.length > 0 && (
-          <select
-            aria-label="段ボール"
-            className="input py-1 text-xs"
-            value={props.sizes.find((s) => s.length_cm == b.length_cm && s.width_cm == b.width_cm && s.height_cm == b.height_cm)?.id ?? ""}
-            onChange={(e) => {
-              const s = props.sizes.find((x) => x.id === e.target.value);
-              if (s) props.onUpdate({ length_cm: s.length_cm, width_cm: s.width_cm, height_cm: s.height_cm });
-            }}
-          >
-            <option value="">段ボールを選ぶ</option>
-            {props.sizes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name || "段ボール"}（{s.length_cm}×{s.width_cm}×{s.height_cm}）
-              </option>
-            ))}
-          </select>
-        )}
-        <NumField label="縦" value={b.length_cm} disabled={!draft} onSave={(v) => props.onUpdate({ length_cm: v })} />
-        <NumField label="横" value={b.width_cm} disabled={!draft} onSave={(v) => props.onUpdate({ width_cm: v })} />
-        <NumField label="高さ" value={b.height_cm} disabled={!draft} unit="cm" onSave={(v) => props.onUpdate({ height_cm: v })} />
-        <NumField label="重さ" value={b.weight_kg} disabled={!draft} unit="kg" onSave={(v) => props.onUpdate({ weight_kg: v })} />
-      </div>
-      {warns.map((w) => (
-        <p key={w} className="rounded-lg bg-red-50 p-2 text-sm text-red-700">
-          {w}
-        </p>
-      ))}
-
-      {props.poReady &&
-        frames.map((f) => (
-          <div key={f.poId} className="rounded-xl ring-1 ring-slate-200">
-            <div className="flex items-center justify-between rounded-t-xl bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
-              <span className="font-medium">{f.supplier}</span>
-              <span>
-                {f.orderedAt ? `${jstDate(f.orderedAt)}注文` : ""}
-                {f.received ? "・入荷済み" : ""}
-              </span>
-            </div>
-            <ul className="divide-y divide-slate-100 px-3">
-              {f.items.map((it) => {
-                const line = { poItemId: it.poItemId, productId: it.productId };
-                const here = inBox(line);
-                // この箱の数を含めた上限＝残り＋この箱に今入っている数
-                const cap = it.left + here;
-                return lineRow(
-                  line,
-                  <span className="min-w-0 flex-1">
-                    {name(it.productId)}
-                    <span className={`text-xs ${it.left < 0 ? "text-red-600" : "text-slate-500"}`}>
-                      注文 {it.ordered}個・残り {Math.max(it.left, 0)}個{it.moved > 0 ? `（送った・店舗・届かない ${it.moved}個）` : ""}
-                    </span>
-                  </span>,
-                  cap,
-                );
-              })}
-            </ul>
-          </div>
-        ))}
-      {props.poReady && draft && frames.length === 0 && <p className="text-sm text-slate-400">入れられる注文がありません（注文済み・入荷済みの発注の商品が、ここに出ます）。</p>}
-      {draft && props.frames.some((f) => f.items.some((i) => i.left <= 0)) && !showAll && (
-        <button className="text-xs text-slate-500 underline" onClick={() => setShowAll(true)}>
-          残りが0の注文も出す
-        </button>
-      )}
-
-      {(looseIds.length > 0 || draft) && (
-        <details className="rounded-xl px-1" open={looseIds.length > 0}>
-          <summary className="cursor-pointer text-xs text-slate-500">注文の記録に無い商品（アプリの外で仕入れた分など）</summary>
-          <ul className="divide-y divide-slate-100">
-            {looseIds.map((pid) => lineRow({ poItemId: null, productId: pid }, <span className="min-w-0 flex-1">{name(pid)}</span>, null))}
-          </ul>
-          {draft && (
-            <>
-              <input className="input mt-1 w-full" placeholder="商品名・SKUで探して入れる" value={query} onChange={(e) => setQuery(e.target.value)} />
-              <ul className="divide-y divide-slate-100">
-                {found
-                  .filter((p) => !looseIds.includes(p.id))
-                  .map((p) => (
-                    <li key={p.id} className="flex items-center gap-2 py-2">
-                      <span className="min-w-0 flex-1">{name(p.id)}</span>
-                      <QtyInput key="0" value={0} blankZero onSave={(n) => (props.onLineQty({ poItemId: null, productId: p.id }, n, null), setQuery(""))} />
-                    </li>
-                  ))}
-              </ul>
-            </>
-          )}
-        </details>
-      )}
-    </div>
-  );
-}
-
-
-function QtyInput({ value, onSave, blankZero = false }: { value: number; onSave: (n: number) => boolean | void; blankZero?: boolean }) {
-  const show = (n: number) => (blankZero && n === 0 ? "" : String(n));
-  const [v, setV] = useState(show(value));
-  return (
-    <input
-      aria-label="個数"
-      className="input w-14 px-2 py-1 text-center"
-      inputMode="numeric"
-      value={v}
-      onChange={(e) => setV(e.target.value)}
-      placeholder={blankZero ? "0" : undefined}
-      onBlur={() => {
-        const n = v.trim() === "" ? 0 : Number(v.normalize("NFKC").trim());
-        if (!Number.isInteger(n) || n < 0) return setV(show(value));
-        if (n !== value && onSave(n) === false) setV(show(value));
-      }}
-    />
-  );
-}
-
-function CostCard({
-  shipment,
-  lines,
-  products,
-  volumes,
-  onCost,
-  onUnsend,
-}: {
-  shipment: Shipment;
-  lines: Box[];
-  products: Map<string, Product>;
-  volumes: Map<string, number>;
-  onCost: (v: number) => void;
-  onUnsend: () => void;
-}) {
-  const totals = totalsByProduct(lines);
-  const rows = [...totals].map(([productId, qty]) => ({ productId, qty, volume: volumes.get(products.get(productId)?.sku ?? "") ?? null }));
-  const cost = shipment.shipping_cost;
-  const r = cost != null ? shippingPerUnit(cost, rows) : null;
-  return (
-    <div className="card space-y-3">
-      <h2 className="font-medium">送料</h2>
-      <div className="flex items-center gap-2 text-sm">
-        Amazonの画面に出た送料
-        <MoneyInput label="送料" value={cost} onSave={onCost} />円
-      </div>
-      {r && (
-        <>
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                <th className="th">商品</th>
-                <th className="th text-right">個数</th>
-                <th className="th text-right">1個あたり（個数割り）</th>
-                <th className="th text-right">1個あたり（大きさで割り振り）</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((x) => (
-                <tr key={x.productId} className="border-t border-slate-100">
-                  <td className="px-3 py-1.5">{products.get(x.productId)?.name || products.get(x.productId)?.sku}</td>
-                  <td className="px-3 py-1.5 text-right">{x.qty}</td>
-                  <td className="px-3 py-1.5 text-right">{yen(Math.round(r.perUnit))}</td>
-                  <td className="px-3 py-1.5 text-right">{r.byVolume ? yen(Math.round(r.byVolume.get(x.productId)!)) : "−"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!r.byVolume && <p className="text-xs text-slate-500">大きさで割り振るには、FBA在庫CSV（「容積」の列）を取り込み直してください。容積が分からない商品があるときは出しません。</p>}
-          <p className="text-xs text-slate-500">個数割りは今のやり方（送料÷送った個数）です。大きさで割り振ると、大きい商品ほど高く、小さい商品ほど安くなります。</p>
-        </>
-      )}
-      <div className="pt-2">
-        <ConfirmButton label="送った記録を取り消す（下書きに戻す）" onConfirm={onUnsend} />
-      </div>
-    </div>
-  );
-}
-
-function SizesCard({ sizes, onAdd, onRemove }: { sizes: BoxSize[]; onAdd: (name: string, l: number, w: number, h: number) => void; onRemove: (id: string) => void }) {
-  const [f, setF] = useState({ name: "", l: "", w: "", h: "" });
-  const l = num(f.l), w = num(f.w), h = num(f.h);
-  return (
-    <details className="card">
-      <summary className="cursor-pointer font-medium">よく使う段ボール（{sizes.length}）</summary>
-      <ul className="mt-2 space-y-1 text-sm">
-        {sizes.map((s) => (
-          <li key={s.id} className="flex items-center gap-2">
-            {s.name || "段ボール"}（{s.length_cm}×{s.width_cm}×{s.height_cm}cm）
-            <ConfirmButton label="消す" onConfirm={() => onRemove(s.id)} />
-          </li>
-        ))}
-      </ul>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <input className="input w-28" placeholder="名前（例：80サイズ）" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        {(["l", "w", "h"] as const).map((k, i) => (
-          <input key={k} className="input w-16" inputMode="decimal" placeholder={["縦", "横", "高さ"][i]} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
-        ))}
-        <button
-          className="btn-ghost"
-          disabled={!l || !w || !h}
-          onClick={() => {
-            onAdd(f.name, l!, w!, h!);
-            setF({ name: "", l: "", w: "", h: "" });
-          }}
-        >
-          登録
-        </button>
-      </div>
-    </details>
-  );
-}
